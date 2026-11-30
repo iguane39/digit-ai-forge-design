@@ -13,8 +13,15 @@
 //     argument, qui finirait dans l'historique et dans la liste des processus ;
 //   - imprimer l'identifiant, le secret ou un cookie : la sortie ne porte que des compteurs et l'adresse atteinte ;
 //   - écrire l'état dans un dépôt git : un état de session est un secret, son fichier vit hors de tout dépôt ;
-//   - rendre un état quand la connexion n'est pas établie : champ du secret encore affiché, ou adresse attendue
-//     non atteinte, exit 1 et aucun fichier écrit.
+//   - rendre un état quand la connexion n'est pas établie : adresse finale encore celle de la page de connexion (les
+//     cookies de pré-session que la page pose à son ouverture ne sont pas une session), champ du secret encore affiché,
+//     ou adresse attendue (--attendre-url) non atteinte, exit 1 et aucun fichier écrit. Le message dit l'adresse finale
+//     et le bouton cliqué (TF-2917).
+//
+// Le bouton d'envoi : sans --bouton, le script clique le bouton d'envoi du formulaire qui porte le champ du secret
+// (type=submit, puis un bouton sans type qui n'est pas une bascule « Afficher le mot de passe »), et à défaut presse
+// Entrée dans le champ du secret. Le « premier bouton du formulaire » d'avant était cette bascule (TF-2917).
+// --attendre-url remplace le contrôle de l'adresse finale (application à page unique, dont l'adresse ne change pas).
 //
 // Usage : node fabriquer-etat-connexion.mjs --url <page de connexion> --sortie <etat.json>
 //           --identifiant-env <NOM_VARIABLE> --secret-env <NOM_VARIABLE>
@@ -74,7 +81,8 @@ const entree = {
   secret: process.env[nomSecret],
   champ_identifiant: opt('--champ-identifiant') || 'input[type=email], input[name=email], input[name=username], input[name=identifiant], input[autocomplete=username], input[type=text]',
   champ_secret: opt('--champ-secret') || 'input[type=password]',
-  bouton: opt('--bouton') || 'button[type=submit], input[type=submit], form button',
+  // Sans --bouton, le pilote prend le bouton d'envoi du formulaire du champ du secret, jamais « le premier bouton du formulaire » (TF-2917).
+  bouton: opt('--bouton'),
   attendre_url: opt('--attendre-url'),
   attente: Number(opt('--attente') || 15000),
   certificat_local: args.includes('--accepter-certificat-local'),
@@ -89,5 +97,5 @@ try { j = JSON.parse((r.stdout || '').trim().split(/\r?\n/).pop()); } catch { /*
 if (!j) sortir(2, false, `le pilote de connexion n'a rien rendu de lisible (exit ${r.status})`);
 if (!j.ok) sortir(j.code === 2 ? 2 : 1, false, j.erreur);
 try { fs.chmodSync(sortie, 0o600); } catch { /* sans effet sous Windows */ }
-sortir(0, true, `état de connexion écrit : ${sortie}`, { url_finale: j.url_finale, cookies: j.cookies, origines: j.origines,
+sortir(0, true, `état de connexion écrit : ${sortie}`, { url_finale: j.url_finale, bouton: j.bouton, cookies: j.cookies, origines: j.origines,
   suite: `node <forge-design>/oracles/run-oracles-design.mjs <page> --instance <url de l'écran> --etat-connexion ${sortie}` });

@@ -2078,6 +2078,65 @@ for (const cas of CAS) {
   }
 }
 
+// TF-2917 (retour de Produit-82 du 27/11/2026) — LE BOUTON D'ENVOI N'EST PAS « LE PREMIER BOUTON DU FORMULAIRE ». Le fabricant prenait par
+// défaut `button[type=submit], input[type=submit], form button` : dans l'application du retour, la bascule « Afficher le mot de passe »
+// précède le bouton d'envoi, c'est elle qui était cliquée, le champ du secret changeait de type (il n'était plus `input[type=password]`, donc plus
+// « encore affiché »), l'adresse restait /connexion avec les seuls cookies de pré-session, et le fabricant rendait ok : dix critiques ont ensuite
+// rendu SKIP X0. L'application d'essai (fixtures/connexion-serveur-essai.cjs) pose la bascule avant le bouton d'envoi et un cookie de
+// pré-session à chaque ouverture de la page de connexion. Sens verts : le bouton d'envoi du formulaire du champ du secret est cliqué (type=submit,
+// puis bouton sans type), à défaut Entrée, et l'état porte la session. Sens rouges : un fabricant forcé sur la bascule (--bouton) rend exit 1, aucun
+// état, avec l'adresse finale et le bouton cliqué dits ; une adresse finale qui est encore la page de connexion ne rend jamais ok.
+{
+  console.log(String.fromCharCode(10) + 'fabriquer-etat-connexion (TF-2917) — le bouton d\'envoi du formulaire, jamais la bascule d\'affichage du secret');
+  if (!OUTILLAGE_RENDU.ok) {
+    console.log(`  SKIP  outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+  } else {
+    const dossier = fs.mkdtempSync(path.join(os.tmpdir(), 'fabrique-bouton-'));
+    const identifiant = 'essai@exemple.test';
+    const secret = 'mdp-' + Math.random().toString(36).slice(2, 12);
+    const serveur = spawn(process.execPath, [fx('connexion-serveur-essai.cjs')], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ESSAI_ID: identifiant, ESSAI_SECRET: secret } });
+    try {
+      const port = await new Promise((ok, ko) => {
+        serveur.stdout.once('data', d => ok(Number(String(d).trim())));
+        serveur.once('exit', () => ko(new Error('serveur d\'essai arrêté')));
+      });
+      const script = path.join(ici, '..', 'scripts', 'fabriquer-etat-connexion.mjs');
+      const fabriquer = (page, nom, env, ...a) => {
+        const sortie = path.join(dossier, nom + '.json');
+        const r = spawnSync(process.execPath, [script, '--url', `http://127.0.0.1:${port}${page}`, '--identifiant-env', 'FORGE_ESSAI_ID', '--secret-env', 'FORGE_ESSAI_MDP', '--sortie', sortie, '--attente', '4000', ...a],
+          { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1', FORGE_ESSAI_ID: identifiant, FORGE_ESSAI_MDP: secret, ...env } });
+        let json = null; try { json = JSON.parse((r.stdout || '').trim().split(/\r?\n/).pop()); } catch { /* illisible : la ligne le dira */ }
+        const etat = fs.existsSync(sortie) ? JSON.parse(fs.readFileSync(sortie, 'utf8')) : null;
+        return { code: r.status, json, etat, sortie: (r.stdout || '') + (r.stderr || '') };
+      };
+      const session = (e) => (e?.cookies || []).some(c => c.name === 'session' && c.value === 'ouverte');
+      const noms = (e) => (e?.cookies || []).map(c => c.name).join('+') || 'aucun';
+      for (const [page, nom, attendu, motif] of [
+        ['/connexion', 'submit', /type=submit/, 'bascule puis bouton type=submit'],
+        ['/connexion-sans-type', 'sans-type', /« Se connecter »/, 'bascule puis bouton sans type'],
+        ['/connexion-sans-bouton', 'entree', /Entrée/, 'aucun bouton d\'envoi'],
+      ]) {
+        const r = fabriquer(page, nom, {});
+        ligne(r.code === 0 && r.json?.ok === true && session(r.etat) && attendu.test(r.json?.bouton || '') && !/Afficher/.test(r.json?.bouton || '')
+          && /\/ecran$/.test(r.json?.url_finale || '') && !r.sortie.includes(secret),
+          `sens vert · ${motif} : le bon geste d'envoi, l'état porte la session, adresse finale /ecran (obtenu exit ${r.code}, bouton ${r.json?.bouton}, cookies ${noms(r.etat)})`);
+      }
+      const bascule = fabriquer('/connexion', 'bascule', {}, '--bouton', 'button[type=button]');
+      ligne(bascule.code === 1 && bascule.json?.ok === false && bascule.etat === null && /l'adresse finale \(\/connexion\) est encore celle de la page de connexion/.test(bascule.json?.message || '')
+        && /bouton cliqué : <button type=button> « Afficher le mot de passe »/.test(bascule.json?.message || '') && !bascule.sortie.includes(secret),
+        `sens rouge · le fabricant forcé sur la bascule d'affichage : exit 1, aucun état (la pré-session ne vaut pas connexion), l'adresse finale et le bouton cliqué sont dits (obtenu exit ${bascule.code}, ${(bascule.json?.message || '').slice(0, 120)})`);
+      const refuse = fabriquer('/connexion', 'refuse', { FORGE_ESSAI_MDP: 'mauvais-' + secret });
+      ligne(refuse.code === 1 && refuse.etat === null && /adresse finale/.test(refuse.json?.message || '') && !refuse.sortie.includes(secret),
+        `sens rouge · secret refusé, la page de connexion rendue à nouveau : exit 1, aucun état, l'adresse finale est dite (obtenu exit ${refuse.code})`);
+      const source = fs.readFileSync(script, 'utf8');
+      ligne(!/form button/.test(source.replace(/\/\/.*$/gm, '')), 'verrou · le script ne retombe plus sur le sélecteur « form button » (le premier bouton du formulaire) comme bouton par défaut');
+    } finally {
+      serveur.kill();
+      fs.rmSync(dossier, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }
+}
+
 // TF-1687 — UN ORACLE QUI N'EST SUR AUCUN CHEMIN N'EST JAMAIS JOUÉ. oracle-exploitabilite est
 // enrôlé dans le point d'entrée en OPT-IN : il ne juge que l'instance alimentée qu'on lui fournit
 // (--instance). La même page, toute verte par ailleurs (motion-verte.html), sert aux trois sens :

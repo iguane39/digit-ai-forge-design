@@ -133,6 +133,8 @@ node scripts/generer-images.mjs --lister-modeles [--modele <m>]    # la liste de
 
 node scripts/fabriquer-etat-connexion.mjs --url <page de connexion> --sortie <etat.json> --identifiant-env <VARIABLE> --secret-env <VARIABLE>   # fabrique l'état de connexion de --etat-connexion (TF-2781)
 # les valeurs viennent de variables d'ENVIRONNEMENT nommées, jamais d'un .env ni d'un argument ; l'état est refusé sous un dépôt git ; exit 1 si la connexion n'est pas établie, 2 si un prérequis manque
+# le bouton d'envoi : celui du formulaire qui porte le champ du secret (type=submit, puis un bouton sans type qui n'est pas une bascule « Afficher le mot de passe »), à défaut Entrée dans le champ du secret ; --bouton le nomme (TF-2917)
+# ok seulement si l'adresse finale n'est plus la page de connexion (les cookies de pré-session ne sont pas une session) : sinon exit 1, l'adresse finale et le bouton cliqué dits, aucun état écrit ; --attendre-url remplace ce contrôle pour une application à page unique
 
 node oracles/run-oracles-design.mjs --site <url d'une page servie de la boucle locale> [--composition <feuille.css|page|url>…] \
   [--classes-libres a,b,p-*] [--pages-max N] [--sans-instance] [options d'une page]                        # TOUTES les pages que la navigation sert, jugées une par une (TF-2901)
