@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commandes — tableau de bord</title>
+<style>
+  :root { --encre: #1f2328; --fond: #ffffff; --trait: #d0d7de; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--encre); background: var(--fond); }
+  .barre { display: flex; justify-content: space-between; align-items: center; padding: 12px 24px; border-bottom: 1px solid var(--trait); }
+  .page { display: flex; min-height: 800px; }
+  .filtres { flex: 0 0 280px; padding: 24px; border-right: 1px solid var(--trait); min-height: 600px; }
+  .principal { flex: 1; padding: 24px; }
+  .indicateurs { display: flex; gap: 12px; }
+  .indicateur { flex: 1; border: 1px solid var(--trait); padding: 12px; min-height: 100px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  th, td { padding: 8px; border-bottom: 1px solid var(--trait); text-align: left; }
+  footer { padding: 12px 24px; border-top: 1px solid var(--trait); }
+</style>
+</head>
+<body>
+<header class="barre">
+  <strong>Commandes</strong>
+  <form role="search"><label for="r">Rechercher une commande</label> <input id="r" type="search"> <button type="submit">Chercher</button></form>
+</header>
+<div class="page">
+  <aside class="filtres" aria-label="Filtres">
+    <nav aria-label="Sections"><ul><li><a href="/">Tableau de bord</a></li><li><a href="/reglages">Réglages</a></li></ul></nav>
+    <h2>Filtres</h2>
+    <label><input type="checkbox"> En retard</label>
+  </aside>
+  <main class="principal">
+    <h1>Tableau de bord</h1>
+    <div class="indicateurs">
+      <article class="indicateur"><h2>Commandes du jour</h2><p>57</p></article>
+      <article class="indicateur"><h2>En retard</h2><p>5</p></article>
+      <article class="indicateur"><h2>Chiffre du jour</h2><p>2 140 €</p></article>
+    </div>
+    <h2>Dernières commandes</h2>
+    <div><button type="button">Exporter la liste</button> <button type="button">Imprimer</button></div>
+    <table>
+      <thead><tr><th>Numéro</th><th>Client</th><th>État</th></tr></thead>
+      <tbody><tr><td>2001</td><td>Client-C</td><td>Préparée</td></tr><tr><td>2002</td><td>Client-D</td><td>Expédiée</td></tr><tr><td>2003</td><td>Client-E</td><td>En retard</td></tr></tbody>
+    </table>
+  </main>
+</div>
+<footer>Portail des commandes</footer>
+</body>
+</html>

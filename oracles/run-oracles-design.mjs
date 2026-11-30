@@ -18,6 +18,7 @@
 // Usage :
 //   node run-oracles-design.mjs <fichier.html> [--mobile] [--tokens t.css] [--json-only] [--rendu]
 //   node run-oracles-design.mjs <deck.pptx|livret.pdf> [--seuil-mm 10] [--pages-libres 1,4]   (TF-2386 : oracle-document-imprime seul)
+//   node run-oracles-design.mjs <page.html|url> --fidele-a <maquette.html[#ecran]> [--admettre-ecart "<genre>=<motif>"] [--largeurs-fidelite 1440,390]   (TF-2890)
 //   node run-oracles-design.mjs --corpus <dossier-corpus>
 //   node run-oracles-design.mjs --dtcg <source.tokens.json> <tokens.css>
 //   node run-oracles-design.mjs --barre-externe <BARRE-EXTERNE.md> [--minimum N]   (TF-2466 : l'étape 0 de systeme-de-marque, oracle-barre-externe)
@@ -122,7 +123,8 @@ import { releverSite, departAcceptable } from './lib/site-servi.mjs';
 const args = process.argv.slice(2);
 // TF-2901 : les options à valeur du mode --site et de la comparaison à la composition ; leur valeur n'est pas la cible.
 // TF-2910 : et celles de la comparaison à la charte de l'application.
-const OPTIONS_SITE_ET_COMPOSITION = ['--site', '--pages-max', '--composition', '--classes-libres', '--charte', '--dispense-charte', '--dispenser-charte'];
+// TF-2890 : et celles de la fidélité à la maquette dont la page se réclame.
+const OPTIONS_SITE_ET_COMPOSITION = ['--site', '--pages-max', '--composition', '--classes-libres', '--charte', '--dispense-charte', '--dispenser-charte', '--fidele-a', '--admettre-ecart', '--largeurs-fidelite'];
 const jsonOnly = args.includes('--json-only');
 const rendu = args.includes('--rendu');
 const etatsVisibilite = args.includes('--etats-visibilite');
@@ -749,7 +751,7 @@ function passeFichier(fichier, { muet = false } = {}) {
   if (seul) {
     // TF-2043 : l'oracle de valeur affichée se joue HORS de cette passe (voir plus bas) — sur la copie
     // sans socle, dans le dossier temporaire, il ne retrouverait pas la déclaration voisine de la page.
-    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application') return [];
+    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette') return [];
     const script = `oracle-${seul}.mjs`;
     const avecTokens = ['oracle-tokens.mjs', 'oracle-declencheurs.mjs', 'oracle-surcouche.mjs', 'oracle-perceptibilite.mjs'].includes(script);
     return [lancer(script, avecTokens && opt('--tokens') ? [fichier, '--tokens', opt('--tokens')] : [fichier])];
@@ -1003,6 +1005,25 @@ if (!seul || seul === 'charte-application') {
   } else if (!seul) {
     sansObjet.push('oracle-charte-application : SANS OBJET — aucune charte d\'application fournie (--charte <feuille.css|page servie|url>) : ni les couleurs ni les polices de la page n\'ont été comparées à celles de l\'application servie. '
       + 'Pour la maquette d\'un produit déjà servi, ce n\'est pas un PASS : elle part de l\'interface servie et se juge contre sa charte (consigne du porteur du 27/11/2026, TF-2910)');
+  }
+}
+
+// ── TF-2890 · la page est-elle fidèle à la maquette dont elle se réclame ? ──
+// oracle-fidelite-maquette rend la maquette (--fidele-a, son écran choisi par son ancre) et la page à la même largeur, compare leurs régions,
+// leurs composants et leur squelette de colonnes, et pose les deux captures côte à côte (planche.png, chemin au constat d'information).
+// La page est passée telle que donnée, jamais sa copie autonome : le navigateur la rend avec ses ressources. Hors du mode --site : une maquette
+// se compare à UNE page. Sans --fidele-a, il est dit SANS OBJET à voix haute — une page portée d'une maquette doit le passer.
+if (!seul || seul === 'fidelite-maquette') {
+  const maquetteSource = opt('--fidele-a');
+  if (maquetteSource) {
+    const r = lancer('oracle-fidelite-maquette.mjs', [cible, '--maquette', maquetteSource,
+      ...(opt('--largeurs-fidelite') ? ['--largeurs', opt('--largeurs-fidelite')] : []),
+      ...args.flatMap((a, i) => (a === '--admettre-ecart' && args[i + 1] ? ['--admettre', args[i + 1]] : []))]);
+    if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.findings.find(f => f.regle === 'FM0') || {}).msg || 'non jugé';
+    resultats.push(r);
+  } else if (!seul) {
+    sansObjet.push("oracle-fidelite-maquette : SANS OBJET — aucune maquette fournie (--fidele-a <maquette.html[#ecran]|url>) : la page n'a pas été comparée à une maquette. "
+      + "Pour une page portée d'une maquette, ce n'est pas un PASS : elle se juge contre sa maquette, mêmes écrans à la même largeur (TF-2890)");
   }
 }
 

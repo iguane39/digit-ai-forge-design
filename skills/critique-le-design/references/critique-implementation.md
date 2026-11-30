@@ -38,7 +38,14 @@ déclare — jamais de conformité jugée sans référentiel.
    en dur dans l'implémentation = écart. Oracle : `oracle-tokens` sur le CSS servi.
 2. **Écrans et états** : chaque écran de la maquette existe dans le produit ; chaque état
    maquetté (vide, erreur, chargement) est atteignable et rendu. Un écran maquetté absent ou un
-   état non rendu = écart nommé.
+   état non rendu = écart nommé. **Chaque écran porté se juge contre son écran de maquette** (TF-2890) :
+   `run-oracles-design.mjs <page|url> --fidele-a <maquette.html#ecran>` (ou `oracle-fidelite-maquette.mjs`,
+   `--paire <maquette#ecran>::<page>` répétable pour tous les écrans en un appel) rend les deux à la même largeur
+   et refuse une région (FM1), un composant (FM2) ou un squelette de colonnes (FM4) de la maquette que la page
+   n'a pas. La planche côte à côte qu'il écrit (`planche.png`) est jointe au rapport et à la relecture
+   d'intention : le 26/11/2026, une page « portée de la maquette » a passé tous les juges sans sa structure, et
+   c'est sur deux captures côte à côte que le porteur l'a vu. Un écart voulu se déclare (`--admettre
+   "<genre>=<motif>"`), il reste écrit au rapport.
 3. **CTA et affordances** : chaque CTA de la maquette existe dans l'implémentation avec sa cible
    (pattern « un CTA = une cible » — la convention `data-action`/`href` de la maquette permet le
    mapping mécanique). Un CTA maquetté disparu, dupliqué ou re-libellé = écart.

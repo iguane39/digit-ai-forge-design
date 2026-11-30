@@ -1113,6 +1113,19 @@ const CAS = [
     verte: [fx('charte-application/maquette-verte.html'), '--charte', fx('charte-application/app.css')],
     rouge: [fx('charte-application/maquette-rouge.html'), '--charte', fx('charte-application/app.css'), '--dispense', 'court'],
   },
+  {
+    // TF-2890 (lot Produit-82 du 26/11/2026, RT-60) — UNE PAGE PORTÉE D'UNE MAQUETTE SE JUGE CONTRE ELLE. Une page déclarée portée de sa maquette
+    // a passé render_page, la critique d'implémentation et la relecture d'intention sans la structure ni les composants de la maquette ; le
+    // porteur l'a vu sur deux captures côte à côte. La verte reprend régions, composants et squelette avec un AUTRE balisage (flex au lieu de
+    // grid, article au lieu de div, autres classes, autres chiffres). La rouge est la page d'une colonne sans panneau, sans recherche, sans
+    // tuiles, la table devenue une liste : FM1, FM2, FM4, FM5 ; FM6 est joué par une admission au motif trop court (« court »), qui n'en est
+    // pas une. FM3, les admissions valables, l'écran choisi par l'ancre, la planche et la porte FM0 se jouent au bloc dédié plus bas.
+    rendu: true,
+    oracle: 'oracle-fidelite-maquette.mjs',
+    regles: ['FM1', 'FM2', 'FM4', 'FM5', 'FM6'],
+    verte: [fx('fidelite-maquette/page-fidele.html'), '--maquette', fx('fidelite-maquette/maquette.html')],
+    rouge: [fx('fidelite-maquette/page-infidele.html'), '--maquette', fx('fidelite-maquette/maquette.html'), '--admettre', 'liste=court'],
+  },
 ];
 
 const OUTILLAGE_RENDU = detecterOutillageRendu();
@@ -5557,6 +5570,78 @@ const jouerNode = (script, argv, options = {}) => {
     const aSeul = jouerNode('run-oracles-design.mjs', [rouge, '--oracle', 'charte-application', '--charte', charte, '--contrat-runner']);
     ligne(aSeul.code === 1 && aSeul.json?.oracle === 'oracle-charte-application' && aSeul.json?.verdict === 'FAIL',
       `agrégat · --oracle charte-application joue ce seul juge avec ses options (obtenu ${aSeul.json?.oracle} ${aSeul.json?.verdict}, exit ${aSeul.code})`);
+  } finally {
+    fs.rmSync(dossierEssai, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// ── TF-2890 · oracle-fidelite-maquette au détail, et son branchement à run-oracles-design ──
+if (!OUTILLAGE_RENDU.ok) {
+  console.log(String.fromCharCode(10) + `oracle-fidelite-maquette (TF-2890) — SKIP  outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+} else {
+  console.log(String.fromCharCode(10) + 'oracle-fidelite-maquette (TF-2890) — une page portée contre la maquette dont elle se réclame');
+  const maquette = fx('fidelite-maquette/maquette.html');
+  const fidele = fx('fidelite-maquette/page-fidele.html');
+  const infidele = fx('fidelite-maquette/page-infidele.html');
+  const dossierEssai = fs.mkdtempSync(path.join(os.tmpdir(), 'fidelite-essai-'));
+  try {
+    const regles = (r) => (r.json?.findings || []).filter(f => f.regle !== '—').map(f => `${f.sev}:${f.regle}`).join(' ');
+    const sortie = path.join(dossierEssai, 'planche-verte');
+    const verte = jouerNode('oracle-fidelite-maquette.mjs', [fidele, '--maquette', maquette, '--sortie', sortie]);
+    ligne(verte.code === 0 && regles(verte) === '' && fs.existsSync(path.join(sortie, 'planche.html')) && fs.existsSync(path.join(sortie, 'planche.png'))
+      && verte.json?.planche?.png && (verte.json.findings || []).some(f => /planche côte à côte/.test(f.msg)),
+      `sens vert · même structure, autre balisage : PASS sans écart, et la planche côte à côte est ÉCRITE (planche.html et planche.png) et nommée au rapport (obtenu ${verte.json?.verdict}, ${regles(verte) || 'aucun écart'})`);
+    const rouge = jouerNode('oracle-fidelite-maquette.mjs', [infidele, '--maquette', maquette, '--sortie', path.join(dossierEssai, 'planche-rouge')]);
+    const msgs = (rouge.json?.findings || []).map(f => f.msg).join(' | ');
+    ligne(rouge.code === 1 && /région absente : « panneau latéral »/.test(msgs) && /composant absent : « tableau »/.test(msgs) && /squelette différent : la maquette pose 2/.test(msgs)
+      && fs.existsSync(path.join(dossierEssai, 'planche-rouge', 'planche.png')),
+      `sens rouge · le panneau, la table et la colonne perdus sont NOMMÉS, et la planche est écrite aussi quand le verdict est FAIL (obtenu ${rouge.json?.verdict})`);
+    // FM3 : un composant présent en nombre très inférieur n'est qu'un avertissement.
+    const moins = path.join(dossierEssai, 'page-moins-de-boutons.html');
+    fs.writeFileSync(moins, fs.readFileSync(fidele, 'utf8').replace('<div><button type="button">Exporter la liste</button> <button type="button">Imprimer</button></div>', ''), 'utf8');
+    const fm3 = jouerNode('oracle-fidelite-maquette.mjs', [moins, '--maquette', maquette, '--sortie', path.join(dossierEssai, 'p3')]);
+    ligne(fm3.code === 0 && regles(fm3) === 'avertissement:FM3' && /« bouton » — la maquette en montre 3, la page 1/.test(fm3.json.findings[0].msg),
+      `avertissement · 1 bouton sur 3 : FM3 le nomme sans faire échouer la page (obtenu ${fm3.json?.verdict}, ${regles(fm3)})`);
+    // L'écran d'une maquette à plusieurs écrans se choisit par son ancre : l'écran Réglages n'a ni table ni tuiles.
+    const ancre = jouerNode('oracle-fidelite-maquette.mjs', [infidele, '--maquette', `${maquette}#reglages`, '--sortie', path.join(dossierEssai, 'pa')]);
+    const msgsAncre = (ancre.json?.findings || []).map(f => f.msg).join(' | ');
+    ligne(ancre.code === 1 && !/« tableau »/.test(msgsAncre) && !/« série de cartes »/.test(msgsAncre) && /« panneau latéral »/.test(msgsAncre),
+      `écran · maquette.html#reglages compare l'écran Réglages : la table et les tuiles de l'écran caché ne comptent pas, le panneau visible oui (obtenu ${regles(ancre)})`);
+    // L'admission : déclarée, motivée, jamais effacée.
+    const admis = jouerNode('oracle-fidelite-maquette.mjs', [infidele, '--maquette', maquette, '--sortie', path.join(dossierEssai, 'pb'), '--admettre', 'panneau latéral=écran étroit voulu par le porteur']);
+    ligne(admis.code === 1 && (admis.json?.findings || []).some(f => f.sev === 'info' && f.regle === 'FM1' && /ADMIS \(--admettre\) : écran étroit voulu par le porteur/.test(f.msg))
+      && !(admis.json?.findings || []).some(f => f.sev === 'bloquant' && /panneau latéral/.test(f.msg)),
+      `admission · --admettre « panneau latéral=… » lève CE seul écart, écrit en information avec son motif ; les autres restent bloquants (obtenu ${admis.json?.verdict})`);
+    const sansObjet = jouerNode('oracle-fidelite-maquette.mjs', [fidele, '--maquette', maquette, '--sortie', path.join(dossierEssai, 'pc'), '--admettre', 'onglets=un motif assez long pour passer']);
+    ligne(sansObjet.code === 0 && regles(sansObjet) === 'avertissement:FM6', `admission sans objet · une admission qui ne correspond à aucun écart est signalée en avertissement (obtenu ${regles(sansObjet)})`);
+    // Plusieurs paires en un appel.
+    const paires = jouerNode('oracle-fidelite-maquette.mjs', ['--paire', `${maquette}::${fidele}`, '--paire', `${maquette}::${infidele}`, '--sortie', path.join(dossierEssai, 'pd')]);
+    ligne(paires.code === 1 && (paires.json?.findings || []).every(f => f.sev !== 'bloquant' || f.msg.includes('page-infidele.html')),
+      `paires · deux paires jugées en un appel : seuls les écarts de la page infidèle sont bloquants (obtenu ${paires.json?.verdict})`);
+    // La porte d'appel : un contrôle qui n'a rien comparé ne se lit pas « vert ».
+    const porte = (argv, motif, txt) => {
+      const r = jouerNode('oracle-fidelite-maquette.mjs', argv);
+      ligne(r.code === 2 && r.json?.verdict === 'SKIP' && (r.json.findings || []).some(f => f.regle === 'FM0' && motif.test(f.msg)), `porte · ${txt} : SKIP exit 2, FM0 le dit (obtenu ${r.json?.verdict}, exit ${r.code})`);
+    };
+    porte([fidele], /rien à comparer/, 'aucune maquette');
+    porte([fidele, '--maquette', path.join(dossierEssai, 'absente.html')], /fichier introuvable/, 'une maquette introuvable');
+    porte([fidele, '--maquette', 'http://exemple.invalid/maquette.html'], /hôte non local/, 'une maquette servie par un hôte tiers (aucun accès réseau)');
+    porte(['--paire', `${maquette}:${fidele}`], /paire illisible/, 'une paire sans séparateur ::');
+
+    // Le branchement à run-oracles-design : --fidele-a, --admettre-ecart, et le SANS OBJET dit quand aucune maquette n'est donnée.
+    const verdictDe = (r, nom) => (r.json?.oracles || []).find(o => o.oracle === nom)?.verdict;
+    const aVerte = jouerNode('run-oracles-design.mjs', [fidele, '--fidele-a', maquette]);
+    const aRouge = jouerNode('run-oracles-design.mjs', [infidele, '--fidele-a', maquette]);
+    ligne(aVerte.code === 0 && verdictDe(aVerte, 'oracle-fidelite-maquette') === 'PASS' && aRouge.code === 1 && verdictDe(aRouge, 'oracle-fidelite-maquette') === 'FAIL'
+      && (aRouge.json?.oracles || []).filter(o => o.verdict === 'FAIL').length === 1,
+      `agrégat · --fidele-a entre dans le point d'entrée unique : page fidèle PASS exit 0, page infidèle FAIL exit 1 par le seul oracle-fidelite-maquette (obtenu ${aVerte.code} / ${aRouge.code})`);
+    const aSans = jouerNode('run-oracles-design.mjs', [infidele]);
+    ligne(aSans.code === 0 && verdictDe(aSans, 'oracle-fidelite-maquette') === undefined
+      && (aSans.json?.non_juge || []).some(n => /oracle-fidelite-maquette : SANS OBJET — aucune maquette fournie/.test(n) && /ce n'est pas un PASS/.test(n)),
+      `agrégat · sans --fidele-a, la page infidèle passe l'agrégat (ce qui a coûté le 26/11) et la comparaison est dite SANS OBJET à voix haute (obtenu exit ${aSans.code})`);
+    const aSeul = jouerNode('run-oracles-design.mjs', [infidele, '--oracle', 'fidelite-maquette', '--fidele-a', maquette, '--admettre-ecart', 'tableau=liste voulue par le porteur du produit', '--contrat-runner']);
+    ligne(aSeul.code === 1 && aSeul.json?.oracle === 'oracle-fidelite-maquette' && (aSeul.json?.findings || []).some(f => f.sev === 'info' && /« tableau ».*ADMIS/.test(f.msg)),
+      `agrégat · --oracle fidelite-maquette joue ce seul juge, et --admettre-ecart traverse le point d'entrée (obtenu ${aSeul.json?.oracle} ${aSeul.json?.verdict}, exit ${aSeul.code})`);
   } finally {
     fs.rmSync(dossierEssai, { recursive: true, force: true, maxRetries: 5 });
   }

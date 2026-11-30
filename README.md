@@ -142,6 +142,8 @@ node oracles/oracle-composition.mjs <page.html|url> --composition <feuille.css|p
 node oracles/planche-mosaique.mjs --sortie <dossier> (--manifeste planche.json | --rangee "<nom>" <maquette>… …)   # la planche mosaïque d'une comparaison de maquettes ou de directions (TF-2909)
 node oracles/oracle-charte-application.mjs <maquette.html> --charte <feuille.css|page|url>… \
   [--dispense "<motif>"] [--dispenser "<jeton|valeur|famille>=<motif>"]…                                 # CH1–CH3 : la maquette suit-elle la charte de l'application servie ? (TF-2910)
+node oracles/oracle-fidelite-maquette.mjs <page.html|url> --maquette <maquette.html[#ecran]|url> \
+  [--paire <maquette>::<page>]… [--largeurs 1440] [--sortie <dossier>] [--admettre "<genre>=<motif>"]…   # FM1–FM6 : la page portée a-t-elle les régions, composants et colonnes de sa maquette ? planche côte à côte (TF-2890)
 node oracles/decouvrir-oracles.mjs [--racine <chemin>]         # TOUS les oracles de la forge, lus sur le disque (TF-1319)
 node oracles/self-test-decouverte.mjs                         # verrou dédié de la découverte, deux sens
 node oracles/self-test-regles-jouees.mjs                      # verrou dédié des plages citées à la sortie des oracles (« M1–M11 sans écart ») : dérivées de REGLES_JOUEES, jamais en dur (TF-2287), deux sens
@@ -247,6 +249,34 @@ la plus proche. CH2 (bloquant) : la **première famille** d'une pile de polices 
 moins de 12 caractères n'est pas une dispense. Une charte ou une maquette sans rien de comparable rend SKIP (CH0), jamais PASS. Sans
 `--charte`, l'agrégat dit la comparaison SANS OBJET à voix haute. Ce que le contrôle ne fait pas : il compare des valeurs, pas des
 rôles ni des mises en page, et la charte est celle des feuilles lues, pas de leur source.
+
+### La page fidèle à sa maquette — `oracle-fidelite-maquette` (TF-2890)
+
+Le 26/11/2026, une page déclarée portée de sa maquette a passé `render_page`, la critique d'implémentation et la relecture
+d'intention sans en avoir ni la structure ni les composants ; le porteur l'a vu sur deux captures côte à côte. Ces juges lisent
+la page contre des règles générales, aucun contre la maquette. Ce contrôle rend la maquette et la page à la **même largeur**
+(1440 px par défaut), en relève l'inventaire de ce qui est **visible**, et pose les deux captures côte à côte :
+
+```
+node oracles/oracle-fidelite-maquette.mjs page.html --maquette maquette.html#tableau [--largeurs 1440,390] [--sortie <dossier>]
+node oracles/oracle-fidelite-maquette.mjs --paire maquette.html#tableau::http://127.0.0.1:5173/ --paire maquette.html#reglages::http://127.0.0.1:5173/reglages
+node oracles/run-oracles-design.mjs page.html --fidele-a maquette.html#tableau [--admettre-ecart "<genre>=<motif>"]   # dans l'agrégat
+```
+
+L'inventaire compte des genres, pas des sélecteurs : la page n'a pas à reprendre le balisage de la maquette. Régions (en-tête,
+navigation, contenu principal, panneau latéral, pied de page, recherche), composants (tableau, formulaire, champ de saisie, case
+ou bascule, bouton, graphique, image, onglets, liste, série de cartes, dialogue, fil d'Ariane, pagination), squelette (le plus
+grand nombre de blocs posés côte à côte dans le premier écran et demi) et intitulés h1 à h3. FM1 (bloquant) : une région de la
+maquette absente de la page. FM2 (bloquant) : un composant absent. FM3 (avertissement) : un composant en nombre très inférieur.
+FM4 (bloquant) : un squelette de colonnes différent. FM5 (avertissement) : des intitulés de la maquette introuvables. FM6 :
+l'admission déclarée, `--admettre "<genre>=<motif>"`, qui lève l'écart de ce genre et le laisse écrit en information ; un motif
+de moins de 12 caractères n'en est pas une. L'écran d'une maquette à plusieurs écrans se choisit par son ancre. La planche
+(`planche.html`, `planche.png`, avec l'inventaire comparé) est écrite sous `--sortie`, ou dans un dossier temporaire nommé au
+rapport, même quand le verdict est PASS. Maquette ou page absente, servie par un hôte tiers, ou navigateur indisponible : SKIP
+(FM0), jamais PASS. Sans `--fidele-a`, l'agrégat dit la comparaison SANS OBJET à voix haute. Ce que le contrôle ne fait pas : il
+compte, il ne compare pas le dessin (composition et charte ont leurs juges) ; seul l'état initial en thème clair est rendu ; un
+ajout de la page absent de la maquette n'est pas jugé.
+
 Options de `run-oracles-design.mjs` :
 
 | Option | Effet |
@@ -269,6 +299,7 @@ Options de `run-oracles-design.mjs` :
 | `--site <url>` | mode **site** (TF-2901) : relève par la navigation les pages d'un site servi par la boucle locale et juge chacune par l'agrégat complet (voir « Toutes les pages d'un site servi ») ; `--pages-max N` (défaut 40) borne le relevé, `--sans-instance` juge les pages comme des fichiers au lieu de l'instance servie |
 | `--composition <feuille\|page\|url>` | répétable : la feuille de la composition à laquelle `oracle-composition` compare les classes de la page (TF-2901) ; `--classes-libres a,b,p-*` déclare les classes propres à la page. Sans elle, `oracle-composition` est dit SANS OBJET |
 | `--charte <feuille\|page\|url>` | répétable : la charte de l'application servie contre laquelle `oracle-charte-application` compare les couleurs et polices de la maquette (TF-2910) ; `--dispense-charte "<motif>"` et `--dispenser-charte "<clé>=<motif>"` déclarent la dispense. Sans elle, il est dit SANS OBJET |
+| `--fidele-a <maquette.html[#ecran]\|url>` | la maquette dont la page se réclame : `oracle-fidelite-maquette` rend les deux à la même largeur et refuse une région, un composant ou un squelette de colonnes de la maquette absent de la page, planche côte à côte jointe (TF-2890) ; `--admettre-ecart "<genre>=<motif>"` (répétable) déclare un écart voulu, `--largeurs-fidelite 1440,390` change les largeurs. Hors du mode `--site`. Sans elle, il est dit SANS OBJET |
 | `--fluidite` | force `oracle-fluidite` (durée d'image de bout en bout) sur une page dont le canevas WebGL n'est pas lisible dans le fichier (moteur 3D embarqué ailleurs). Sans l'option, il part tout seul quand le document porte un canevas WebGL ET une boucle d'animation, et est dit `SANS OBJET` sinon ; mesure impossible ⇒ `SKIP` motivé (D-108 (b)) |
 | `--rendu` | si l'outillage est détecté (interpréteur désigné par `$FORGE_DESIGN_PYTHON`, sinon `python` ou `python3` du PATH avec `playwright`, sinon `.venv` sous la racine de la forge (TF-2461), `render_page.py` et `oracle-a11y.py` aux chemins canoniques `~/.claude/skills/...`), lance `render_page.py` sur le fichier fourni ET sur une copie générée avec `data-theme="dark"`, puis `oracle-a11y.py`, et agrège leurs verdicts dans `oracles`. Le `non_juge` nomme l'interpréteur qui a joué et d'où il vient. Outillage manquant ⇒ `SKIP` motivé sur cette seule entrée, jamais une erreur. Une page qui porte des éléments repliés au sens de `render_page.py --etats-ouverts` (`<details>`, lignes de détail `data-detail`, déclencheur `.tf-btn` ou `.dd-btn`, champ de recherche) est rendue **aussi ouverte** (TF-2918), en thème clair et sombre, à côté de l'état fermé, qui reste rendu comme avant : deux passes de plus (`render_page(clair, états ouverts)`, `render_page(sombre, états ouverts)`), donc une durée de rendu qui double sur ces pages ; sans élément replié, rien ne change. Un `<dialog>` ou un `aria-expanded="false"` que cette option n'ouvre pas se dit au `non_juge`. Sans l'option, comportement inchangé |
 | `--etats-visibilite [--visibilite-selecteur <css>]` | avec `--rendu` : une page dont des éléments (clips, blocs, cartes) ne s'affichent qu'à une date ou sous une condition de données se rend dans ses **deux états extrêmes** (TF-2678), aucun élément piloté visible puis tous visibles, chacun en thème clair et sombre : deux jeux de rendus, jamais le seul état forcé « tout visible ». Les éléments pilotés portent `data-visibilite-pilotee` (ou le sélecteur passé) et la page les masque par `hidden` ou un style en ligne ; une page sans marqueur n'est rendue qu'une fois et le dit. Sans l'option, une page qui porte le marqueur dit au `non_juge` que seul l'état servi a été rendu |
