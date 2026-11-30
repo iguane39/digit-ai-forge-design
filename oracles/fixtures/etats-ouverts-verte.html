@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixture verte — un panneau replié, propre une fois ouvert</title>
+<!--
+  TF-2918. La page porte un élément replié (un details), propre ouvert comme fermé : le point d'entrée --rendu joue
+  les états ouverts (render_page.py --etats-ouverts), le panneau ouvert ne fabrique aucun constat, le verdict reste PASS.
+  Elle verrouille le sens inverse de etats-ouverts-rouge.html : jouer les états ouverts n'invente rien.
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --fond: #fbf9f5;
+    --fond-eleve: #f2eee6;
+    --texte: #1d2126;
+    --texte-secondaire: #4a5058;
+    --trait: #d8d2c6;
+    --police: Georgia, serif;
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --fond: #14171c;
+    --fond-eleve: #1e222a;
+    --texte: #ecefF2;
+    --texte-secondaire: #b8bfc9;
+    --trait: #333a45;
+  }
+  body { background: var(--fond); color: var(--texte); font-family: var(--police); margin: 0; padding: 32px; }
+  .accroche { font-size: 20px; }
+  .theme-toggle { background: var(--fond-eleve); color: var(--texte); border: 1px solid var(--trait); padding: 8px 16px; }
+  .note { color: var(--texte-secondaire); }
+  .chap.lire { max-width: 1080px; margin: 0 auto; }
+  details { border: 1px solid var(--trait); background: var(--fond-eleve); padding: 8px 16px; }
+  summary { cursor: pointer; padding: 8px 0; }
+  @media (max-width: 768px) { body { padding: 16px; } }
+  @media (max-width: 390px) { body { padding: 8px; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  @media print { .theme-toggle { display: none; } }
+</style>
+</head>
+<body>
+  <header>
+    <button class="theme-toggle" type="button" data-action="basculer-theme" aria-pressed="false">Theme sombre</button>
+  </header>
+  <h1 class="accroche">Une accroche assez longue pour etre mesuree par la regle de lisibilite, qui occupe cette fois toute la largeur que la page lui offre.</h1>
+  <!-- data-colonne-ok : une seule colonne de lecture, voulue (V23, regle E4). -->
+  <section class="chap lire" data-colonne-ok>
+    <p class="corps">Ce paragraphe compte largement plus de cent vingt caracteres, ce qui le fait entrer dans le perimetre de la mesure L2. Sa largeur reelle est celle que la page lui laisse : le rapport reste au-dessus du seuil et rien n'est compte.</p>
+    <details>
+      <summary>Voir le detail</summary>
+      <p class="note">Le detail replie : un texte secondaire, contraste suffisant sur le fond eleve, dans les deux themes.</p>
+    </details>
+  </section>
+  <script>
+    const bouton = document.querySelector('.theme-toggle');
+    const appliquer = (t) => {
+      document.documentElement.setAttribute('data-theme', t);
+      bouton.setAttribute('aria-pressed', String(t === 'dark'));
+      localStorage.setItem('theme', t);
+    };
+    appliquer(localStorage.getItem('theme') || document.documentElement.getAttribute('data-theme') || 'light');
+    bouton.addEventListener('click', () => {
+      appliquer(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+    });
+  </script>
+</body>
+</html>

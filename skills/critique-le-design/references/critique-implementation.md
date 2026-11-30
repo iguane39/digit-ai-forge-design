@@ -51,7 +51,11 @@ déclare — jamais de conformité jugée sans référentiel.
    d'une colonne à l'autre au lieu de se plaider.
 4. **Rendu réel** : `run-oracles-design.mjs <page> --rendu --tokens <tokens-reference>` sur les
    pages clés du produit (ou `render_page.py` contre l'instance servie), **deux thèmes**, tous
-   breakpoints — V1 débordements, V2 contraste, V4 chevauchements, a11y.
+   breakpoints — V1 débordements, V2 contraste, V4 chevauchements, a11y. Une page qui porte des éléments
+   repliés (`<details>`, lignes de détail, panneau de filtre, recherche) est rendue **aussi ouverte** par la
+   même commande (TF-2918) : les passes `render_page(…, états ouverts)` jugent l'inspecteur ou le panneau ouvert,
+   plus besoin d'appeler `render_page.py --etats-ouverts` à part ; un `<dialog>` ou un `aria-expanded="false"`
+   que cette option n'ouvre pas est dit au `non_juge` et se joue par le contrôle 5.
 5. **États, pas seulement le repos** (TF-0493) : `render_page.py <page> --matrice-etats` sur
    toute page portant un composant interactif. Cinq états mesurés ET capturés : tout déplié,
    filtre ouvert sur la **première** puis la **dernière** colonne, filtre ne laissant aucune

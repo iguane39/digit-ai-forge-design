@@ -3122,6 +3122,46 @@ for (const cas of CAS) {
   }
 }
 
+// TF-2918 (retour de Produit-82 du 27/11/2026) — `--rendu` JUGE AUSSI LES ÉTATS OUVERTS. Le point d'entrée ne passait pas `--etats-ouverts` à render_page.py : les
+// états d'un inspecteur ou d'un panneau ouvert ne se jugeaient qu'en appelant render_page à part (168 états mesurés ainsi par l'agent du produit). Une page
+// qui porte des éléments repliés, au sens de render_page (details, lignes de détail data-detail, déclencheur .tf-btn/.dd-btn, champ de recherche), est rendue
+// aussi ouverte, en clair et en sombre, à côté de l'état fermé qui reste rendu comme avant. La fixture rouge cache un bloc de 1 600 px derrière un details
+// (display: none tant qu'il est fermé) : l'état fermé passe, l'état ouvert déborde (V1). Sans élément replié, ni passe ni durée en plus.
+{
+  console.log(String.fromCharCode(10) + 'run-oracles-design --rendu et les états ouverts (TF-2918) — une page à éléments repliés est aussi rendue ouverte');
+  const { elementsRepliables } = await import('./lib/etats-ouverts.mjs');
+  const lire = (f) => fs.readFileSync(fx(f), 'utf8');
+  const e1 = elementsRepliables('<details><summary>a</summary></details><details></details>');
+  const e2 = elementsRepliables('<table><tr data-detail id="d1"></tr></table><button class="x tf-btn" aria-expanded="false"></button><input type="search"><!-- <details> -->');
+  const e3 = elementsRepliables('<dialog></dialog><button aria-expanded="false" aria-controls="menu">m</button><div class="tf-btn-fake"></div>');
+  ligne(e1.total === 2 && e1.details === 2 && e2.total === 3 && e2.lignes === 1 && e2.declencheurs === 1 && e2.recherche === 1 && e2.details === 0,
+    `détection · la même que render_page --etats-ouverts : details, lignes de détail, déclencheur .tf-btn, recherche ; un commentaire ne compte pas (obtenu ${e1.total}, ${e2.total} : ${e2.dit})`);
+  ligne(e3.total === 0 && e3.non_ouverts === 2,
+    `détection · un dialog et un aria-expanded="false" que render_page n'ouvre pas ne déclenchent PAS l'option (total ${e3.total}) mais se comptent à part (${e3.non_ouverts}), pour que le rapport le dise ; « tf-btn-fake » n'est pas le déclencheur « tf-btn »`);
+  ligne(elementsRepliables(lire('rendu-l2-verte.html')).total === 0 && elementsRepliables(lire('visibilite-pilotee-verte.html')).total === 0 && elementsRepliables(lire('etats-ouverts-verte.html')).total === 1,
+    'détection · les pages sans élément replié n\'en détectent aucun (aucune passe en plus) ; la fixture à details en détecte un');
+  if (!OUTILLAGE_RENDU.ok) {
+    console.log(`  SKIP  outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+    sautes.push('run-oracles-design --rendu états ouverts (rendu)');
+  } else {
+    const rendu = (f, ...plus) => {
+      const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), f, '--rendu', ...plus, '--json-only'], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+      let j = null; try { j = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+      const rp = (j?.oracles || []).filter(o => /^render_page/.test(o.oracle));
+      return { code: r.status, verdict: j?.verdict, rp, ouverts: rp.filter(o => /états ouverts/.test(o.oracle)), fermes: rp.filter(o => !/états ouverts/.test(o.oracle)),
+        autresEnEchec: (j?.oracles || []).filter(o => o.verdict === 'FAIL' && !/^render_page/.test(o.oracle)),
+        dit: re => rp.length > 0 && rp.every(o => (o.non_juge || []).some(n => re.test(n))) };
+    };
+    const vert = rendu(fx('etats-ouverts-verte.html'));
+    ligne(vert.rp.length === 4 && vert.ouverts.length === 2 && vert.fermes.length === 2 && vert.rp.every(o => o.verdict === 'PASS') && vert.code === 0 && vert.dit(/états ouverts joués .*1 details/),
+      `sens vert · panneau propre une fois ouvert : l'état fermé et l'état ouvert, en clair et en sombre, 4 passes PASS, exit 0, le non_juge dit les états ouverts joués (obtenu ${vert.rp.length} passes, ${vert.rp.map(o => o.verdict).join('/')}, exit ${vert.code})`);
+    const rouge = rendu(fx('etats-ouverts-rouge.html'));
+    ligne(rouge.rp.length === 4 && rouge.fermes.every(o => o.verdict === 'PASS' && !o.findings.some(x => x.regle === 'V1'))
+      && rouge.ouverts.length === 2 && rouge.ouverts.every(o => o.verdict === 'FAIL' && o.findings.some(x => x.regle === 'V1')) && rouge.verdict === 'FAIL' && rouge.code === 1 && rouge.autresEnEchec.length === 0,
+      `sens rouge · bloc de 1 600 px derrière un details : l'état fermé passe, l'état ouvert refuse en V1 (clair et sombre), verdict FAIL exit 1 par le seul rendu (obtenu fermés ${rouge.fermes.map(o => o.verdict).join('/')}, ouverts ${rouge.ouverts.map(o => o.verdict).join('/')}, exit ${rouge.code})`);
+  }
+}
+
 // TF-2219, TF-2199 — le verrou dédié d'oracle-exploitabilite (X2 volume minimal, X9 lexique) est rejoué par la recette d'ensemble.
 // Il a son propre fichier (comme self-test-baseline et self-test-decouverte) ; sans outillage de rendu il sort 0 avec un SKIP motivé.
 {

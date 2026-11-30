@@ -116,6 +116,7 @@ import { rendreAutonome } from './lib/rendre-autonome.mjs';
 import { estHoteLocal } from './lib/lire-page-servie.mjs';
 import { lireStatutAttendu } from './lib/statut-attendu.mjs';
 import { capturesManquantes } from './lib/captures.mjs';
+import { elementsRepliables } from './lib/etats-ouverts.mjs';
 import { releverSite, departAcceptable } from './lib/site-servi.mjs';
 
 const args = process.argv.slice(2);
@@ -364,6 +365,8 @@ function lancerRenderPage(tmpHtml, etiquette, outillage, extra = []) {
   const nonJugeRendu = ['V5 croisements de flèches et V6 images déformées — inspection visuelle des PNG produits, non jugés ici'];
   // TF-1775 — un thème demandé que la page a réécrit n'a pas été mesuré : le dire au rapport agrégé.
   for (const l of j.non_juge || []) if (/THEME DEMANDE NON RENDU/.test(l)) nonJugeRendu.push(l);
+  // TF-2918 — --etats-ouverts qui n'a rien ouvert à une largeur : render_page le déclare NON JOUÉ, et le rapport le reprend (une fois par motif).
+  for (const l of j.non_juge || []) if (/^etats ouverts NON JOUES/.test(l) && !nonJugeRendu.includes(l)) nonJugeRendu.push(l);
   if (repliUtilise) {
     nonJugeRendu.push('`render_page.py --familles` indisponible (exécution impossible, ou schéma inattendu) : sévérités lues '
       + 'depuis la copie de repli de cet agrégateur, connue incomplète — une famille bloquante absente de ce repli '
@@ -424,6 +427,10 @@ function lancerRendu(cible, { sansPage = false } = {}) {
   const selecteurVisibilite = opt('--visibilite-selecteur') || SELECTEUR_VISIBILITE;
   const pilotee = selecteurVisibilite === SELECTEUR_VISIBILITE ? /data-visibilite-pilotee/.test(html) : true;
   const etats = sansPage ? [] : etatsVisibilite && pilotee ? ['aucun', 'tous'] : [null];
+  // TF-2918 : une page qui porte des éléments repliés (details, lignes de détail, panneau de filtre, recherche — la détection de
+  // render_page.py --etats-ouverts, lib/etats-ouverts.mjs) se rend aussi ouverte : render_page.py ouvre puis mesure CET état, il ne
+  // remplace pas l'état fermé, qui reste rendu comme avant. Sans élément replié, rien ne change (ni passe en plus, ni durée).
+  const repliables = elementsRepliables(html);
   const out = [];
   for (const etat of etats) {
     const copie = etat ? forcerVisibilite(statique, etat, selecteurVisibilite) : statique;
@@ -436,6 +443,10 @@ function lancerRendu(cible, { sansPage = false } = {}) {
       out.push(lancerRenderPage(tmpClair, `clair${suffixe}`, outillage));
       // TF-1775 : le schéma du navigateur suit le thème demandé, et render_page dit si la page l'a réécrit.
       out.push(lancerRenderPage(tmpSombre, `sombre${suffixe}`, outillage, ['--theme', 'sombre']));
+      if (repliables.total) {
+        out.push(lancerRenderPage(tmpClair, `clair${suffixe}, états ouverts`, outillage, ['--etats-ouverts']));
+        out.push(lancerRenderPage(tmpSombre, `sombre${suffixe}, états ouverts`, outillage, ['--theme', 'sombre', '--etats-ouverts']));
+      }
     } finally {
       nettoyerRendu(tmpClair);
       nettoyerRendu(tmpSombre);
@@ -450,6 +461,14 @@ function lancerRendu(cible, { sansPage = false } = {}) {
     for (const r of out) r.non_juge = [...(r.non_juge || []), note];
   } else if (pilotee && selecteurVisibilite === SELECTEUR_VISIBILITE) {
     const note = `page à visibilité pilotée par des données (${SELECTEUR_VISIBILITE}) : seul l'état SERVI a été rendu ; --etats-visibilite rend les deux états extrêmes, aucun élément piloté visible puis tous visibles (TF-2678)`;
+    for (const r of out) r.non_juge = [...(r.non_juge || []), note];
+  }
+  if (repliables.total && etats.length) {
+    const note = `états ouverts joués (render_page.py --etats-ouverts, TF-2918) : la page porte des éléments repliés (${repliables.dit}) ; ils sont ouverts puis mesurés en plus de l'état fermé, en thème clair et sombre`
+      + (repliables.non_ouverts ? `. ${repliables.non_ouverts} autre(s) élément(s) replié(s) que cette option n'ouvre pas (dialog, aria-expanded="false" hors déclencheur .tf-btn/.dd-btn et ligne de détail) : leurs états restent à jouer par render_page.py --matrice-etats ou à la main` : '');
+    for (const r of out) r.non_juge = [...(r.non_juge || []), note];
+  } else if (repliables.non_ouverts && etats.length) {
+    const note = `${repliables.non_ouverts} élément(s) replié(s) (dialog, aria-expanded="false") que render_page.py --etats-ouverts n'ouvre pas : leurs états restent à jouer par render_page.py --matrice-etats ou à la main (TF-2918)`;
     for (const r of out) r.non_juge = [...(r.non_juge || []), note];
   }
   if (/data-visite/.test(html)) {
