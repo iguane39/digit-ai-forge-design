@@ -87,6 +87,10 @@
 // INDÉTERMINÉ) : les juges qui lisent la ressource absente (FEUILLES / SCRIPTS ci-dessous) ne sont pas joués et sont listés au
 // non_juge, render_page.py de même sous --rendu (oracle-a11y, structurel, reste joué). Ce que les autres juges trouvent reste dit.
 //
+// TF-2957 — chaque enfant du lanceur (oracles, render_page.py, oracle-a11y.py) est BORNÉ (lib/lancer-borne.mjs) : 240 s sans verdict complet
+// (FORGE_DESIGN_DELAI_S) rendent SKIP motivé, et un enfant dont le verdict est écrit en entier mais qui ne rend pas la main sous 10 s
+// (FORGE_DESIGN_GRACE_S) est arrêté AVEC ses navigateurs, son verdict lu tel qu'écrit et l'arrêt dit au non_juge. Jamais un PASS par défaut.
+//
 // --valeurs-derivees <valeurs-derivees.json> (TF-2043) : enrôle oracle-valeur-affichee (VA1–VA4), qui compare
 // chaque valeur dérivée affichée (version, environnement, date) à la commande qui la donne. Opt-in par la
 // DÉCLARATION du produit : le fichier passé, sinon `valeurs-derivees.json` voisin de la page (dossier puis
@@ -104,7 +108,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { detecterOutillageRendu, direInterpreteur, injecterThemeSombre, neutraliserVisite, forcerVisibilite, SELECTEUR_VISIBILITE } from './lib/rendu.mjs';
 import { lireGrille } from './lib/grille.mjs';
@@ -119,6 +122,7 @@ import { lireStatutAttendu } from './lib/statut-attendu.mjs';
 import { capturesManquantes } from './lib/captures.mjs';
 import { elementsRepliables } from './lib/etats-ouverts.mjs';
 import { releverSite, departAcceptable } from './lib/site-servi.mjs';
+import { lancerBorne, direArret, delaiBorne } from './lib/lancer-borne.mjs';
 
 const args = process.argv.slice(2);
 // TF-2901 : les options à valeur du mode --site et de la comparaison à la composition ; leur valeur n'est pas la cible.
@@ -238,8 +242,11 @@ function lancer(oracle, argv) {
   if (!fs.existsSync(script)) {
     return { oracle, verdict: 'SKIP', raison: `${oracle} absent de ${ORACLES}`, findings: [], non_juge: [] };
   }
-  const r = spawnSync(process.execPath, [script, ...argv, '--json-only'], { encoding: 'utf8' });
+  // TF-2957 : chaque oracle est BORNÉ (lib/lancer-borne.mjs). Sans verdict complet dans le délai, il rend SKIP avec son motif ; avec un
+  // verdict complet mais un processus qui ne rend pas la main, le verdict est lu tel qu'il est écrit et l'arrêt est dit au non_juge.
+  const r = lancerBorne(process.execPath, [script, ...argv, '--json-only']);
   if (r.error) return { oracle, verdict: 'SKIP', raison: 'exécution impossible : ' + r.error.message, findings: [], non_juge: [] };
+  if (r.arret === 'delai') return { oracle, verdict: 'SKIP', raison: direArret(r, oracle), findings: [], non_juge: [] };
   try {
     const j = JSON.parse(r.stdout.trim());
     const durs = (j.findings || []).filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
@@ -249,7 +256,7 @@ function lancer(oracle, argv) {
       avertissements: (j.findings || []).filter(f => f.sev === 'avertissement').length,
       // TF-2050 : un constat « à faire confirmer » est compté à part pour que le rapport le nomme.
       a_confirmer: (j.findings || []).filter(f => f.a_confirmer).length,
-      findings: j.findings || [], non_juge: j.non_juge || [],
+      findings: j.findings || [], non_juge: [...(j.non_juge || []), ...(r.arret ? [direArret(r, oracle)] : [])],
     };
   } catch {
     return { oracle, verdict: 'SKIP', raison: 'sortie illisible (exit ' + r.status + ')', findings: [], non_juge: [] };
@@ -291,8 +298,8 @@ function nettoyerRendu(tmpHtml) {
 let FAMILLES_CACHE = null;
 function familles(outillage) {
   if (FAMILLES_CACHE !== null) return FAMILLES_CACHE;
-  const r = spawnSync(outillage.python, [outillage.renderPage, '--familles'], { encoding: 'utf8' });
-  if (r.error || r.status !== 0) { FAMILLES_CACHE = null; return null; }
+  const r = lancerBorne(outillage.python, [outillage.renderPage, '--familles']);
+  if (r.error || r.arret === 'delai' || r.status !== 0) { FAMILLES_CACHE = null; return null; }
   try {
     const j = JSON.parse(r.stdout.trim());
     FAMILLES_CACHE = (j.schema === 'digit-ai/familles-mesure@1' && j.familles) ? j.familles : null;
@@ -313,12 +320,16 @@ const REPLI_INFO = { unmeasured: '—' };
 const codeDe = libelle => (/^([A-Z]+\d+)\b/.exec(libelle || '') || [, null])[1];
 
 function lancerRenderPage(tmpHtml, etiquette, outillage, extra = []) {
-  const r = spawnSync(outillage.python,
-    [outillage.renderPage, tmpHtml, '--widths', LARGEURS_RENDU, '--output', 'json', ...extra],
-    { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  // TF-2957 : borné. Pas de verdict complet dans le délai : SKIP motivé, navigateurs arrêtés ; verdict complet mais processus qui ne
+  // rend pas la main (navigateur qui ne se ferme pas sur un poste chargé) : le verdict est lu tel qu'écrit, l'arrêt est dit au non_juge.
+  const r = lancerBorne(outillage.python,
+    [outillage.renderPage, tmpHtml, '--widths', LARGEURS_RENDU, '--output', 'json', ...extra]);
   if (r.error) {
     return { oracle: `render_page(${etiquette})`, verdict: 'SKIP',
       raison: 'exécution impossible : ' + r.error.message, findings: [], non_juge: [] };
+  }
+  if (r.arret === 'delai') {
+    return { oracle: `render_page(${etiquette})`, verdict: 'SKIP', raison: direArret(r, 'render_page.py'), findings: [], non_juge: [] };
   }
   let j;
   try { j = JSON.parse(r.stdout.trim()); }
@@ -365,6 +376,7 @@ function lancerRenderPage(tmpHtml, etiquette, outillage, extra = []) {
       msg: `render_page rend FAIL sans constat bloquant propageable — relancer render_page.py sur ${path.basename(tmpHtml)} pour le détail` });
   }
   const nonJugeRendu = ['V5 croisements de flèches et V6 images déformées — inspection visuelle des PNG produits, non jugés ici'];
+  if (r.arret) nonJugeRendu.push(direArret(r, 'render_page.py'));
   // TF-1775 — un thème demandé que la page a réécrit n'a pas été mesuré : le dire au rapport agrégé.
   for (const l of j.non_juge || []) if (/THEME DEMANDE NON RENDU/.test(l)) nonJugeRendu.push(l);
   // TF-2918 — --etats-ouverts qui n'a rien ouvert à une largeur : render_page le déclare NON JOUÉ, et le rapport le reprend (une fois par motif).
@@ -390,11 +402,12 @@ function lancerRenderPage(tmpHtml, etiquette, outillage, extra = []) {
 }
 
 function lancerOracleA11y(cible, outillage) {
-  const r = spawnSync(outillage.python, [outillage.oracleA11y, cible], { encoding: 'utf8' });
+  const r = lancerBorne(outillage.python, [outillage.oracleA11y, cible]);   // TF-2957 : borné, comme render_page.py
   if (r.error) {
     return { oracle: 'oracle-a11y', verdict: 'SKIP',
       raison: 'exécution impossible : ' + r.error.message, findings: [], non_juge: [] };
   }
+  if (r.arret === 'delai') return { oracle: 'oracle-a11y', verdict: 'SKIP', raison: direArret(r, 'oracle-a11y.py'), findings: [], non_juge: [] };
   let j;
   try { j = JSON.parse(r.stdout.trim()); }
   catch {
@@ -406,7 +419,7 @@ function lancerOracleA11y(cible, outillage) {
     oracle: 'oracle-a11y', verdict: j.verdict, exit: r.status,
     ecarts_durs: findings.filter(f => f.sev === 'bloquant').length,
     avertissements: findings.filter(f => f.sev === 'avertissement').length,
-    findings, non_juge: j.non_juge || [],
+    findings, non_juge: [...(j.non_juge || []), ...(r.arret ? [direArret(r, 'oracle-a11y.py')] : [])],
   };
 }
 
@@ -568,10 +581,12 @@ if (args.includes('--site')) {
       if (page.html === null) { pagesRendues.push({ ...base, verdict: 'NON_JUGEE', raison: page.raison }); continue; }
       const fichier = path.join(dossierSite, `page-${String(++numero).padStart(2, '0')}.html`);
       fs.writeFileSync(fichier, page.html, 'utf8');
-      const r = spawnSync(process.execPath, [moi, fichier, ...passe, ...(sansInstanceSite ? ['--origine', releve.origine] : ['--instance', page.finale]), '--json-only'],
-        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+      // TF-2957 : la page est jugée par un point d'entrée imbriqué, dont chaque enfant est déjà borné ; la borne de la page est celle de
+      // quatre enfants, pour qu'elle ne coupe jamais un jugement qui avance (un rendu clair, un rendu sombre, a11y, les oracles).
+      const r = lancerBorne(process.execPath, [moi, fichier, ...passe, ...(sansInstanceSite ? ['--origine', releve.origine] : ['--instance', page.finale]), '--json-only'],
+        { delaiS: delaiBorne() * 4, env: { ...process.env, PYTHONUTF8: '1' } });
       let j = null; try { j = JSON.parse(r.stdout.trim()); } catch { /* illisible : dit ci-dessous */ }
-      if (!j) { pagesRendues.push({ ...base, verdict: 'NON_JUGEE', raison: `sortie du jugement illisible (exit ${r.status}) : ${String(r.stderr || '').slice(0, 200)}` }); continue; }
+      if (!j) { pagesRendues.push({ ...base, verdict: 'NON_JUGEE', raison: r.arret ? direArret(r, 'le jugement de la page') : `sortie du jugement illisible (exit ${r.status}) : ${String(r.stderr || '').slice(0, 200)}` }); continue; }
       // Les constats citent l'adresse servie, jamais la copie temporaire.
       const jeton = s => JSON.stringify(s).slice(1, -1);
       const citee = JSON.parse(JSON.stringify(j).split(jeton(fichier)).join(jeton(page.finale)));

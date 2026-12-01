@@ -8,6 +8,9 @@ largeurs — le cas du 27/10, où une capture à 390 px exigée n'avait pas pu �
   FAUX_RENDU_MANQUE         largeurs sans capture, pour tout rendu            (ex. « 390 »)
   FAUX_RENDU_MANQUE_AVANT   idem, seulement pour le rendu dont le fichier s'appelle avant-*.html
   FAUX_RENDU_MANQUE_APRES   idem, seulement pour le rendu dont le fichier s'appelle apres-*.html
+  FAUX_RENDU_RESTE_VIVANT   (TF-2957) écrit son verdict en entier, puis ne rend pas la main et garde un descendant « navigateur » vivant ;
+                            FAUX_RENDU_PID_FICHIER reçoit (une ligne par lancement) le PID de ce descendant
+  FAUX_RENDU_SANS_VERDICT   (TF-2957) n'écrit aucun verdict et ne rend pas la main, avec le même descendant ; `--familles` répond quand même
 
 Il ne juge rien : aucun constat, verdict PASS. Il n'est installé que dans un faux dossier personnel de
 recette (la recette y copie ce fichier sous .claude/skills/digit-ai-page-html/scripts/render_page.py).
@@ -27,6 +30,17 @@ def main():
     if "--familles" in a:
         print(json.dumps({"schema": "digit-ai/familles-mesure@1", "familles": {
             "v1_overflow": {"severite": "bloquant", "libelle": "V1 débordement horizontal"}}}))
+        return 0
+    if os.environ.get("FAUX_RENDU_SANS_VERDICT"):
+        # TF-2957 : le rendu ne rend ni verdict ni la main (poste chargé, navigateur qui ne démarre pas) ; un descendant garde la sortie ouverte.
+        import subprocess
+        import time
+        navigateur = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        pid_fichier = os.environ.get("FAUX_RENDU_PID_FICHIER")
+        if pid_fichier:
+            with open(pid_fichier, "a", encoding="utf-8") as f:
+                f.write(str(navigateur.pid) + "\n")
+        time.sleep(600)
         return 0
     page = Path(a[0])
     widths = [int(x) for x in a[a.index("--widths") + 1].split(",")]
@@ -50,6 +64,19 @@ def main():
             png.write_bytes(b"\x89PNG\r\n\x1a\n")
             rapport["breakpoints"][str(w)] = {"png": str(png), "capture": {"faite": True}, "issues": {}, "blocking": 0}
     print(json.dumps(rapport))
+    if os.environ.get("FAUX_RENDU_RESTE_VIVANT"):
+        # TF-2957 : le verdict est écrit EN ENTIER, puis le processus ne rend pas la main — comme un render_page.py dont le navigateur ne se
+        # ferme pas sur un poste chargé. Un descendant (le « navigateur ») garde la sortie ouverte ; son PID est noté pour que la recette
+        # vérifie qu'il a bien été arrêté avec son parent.
+        import subprocess
+        import time
+        sys.stdout.flush()
+        navigateur = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        pid_fichier = os.environ.get("FAUX_RENDU_PID_FICHIER")
+        if pid_fichier:
+            with open(pid_fichier, "a", encoding="utf-8") as f:
+                f.write(str(navigateur.pid) + "\n")
+        time.sleep(600)
     return 0
 
 

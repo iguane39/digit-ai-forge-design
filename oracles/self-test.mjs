@@ -5192,6 +5192,99 @@ if (!OUTILLAGE_DOCUMENT.ok) {
   }
 }
 
+// TF-2957 (décision R-58 du 01/12/2026) — UN ENFANT DU LANCEUR EST BORNÉ, ET LA MAIN SE REND DÈS QUE SON VERDICT EST ÉCRIT. Le 30/11/2026,
+// 3 critiques sur 8 jouées par `run-oracles-design --rendu` sur un poste chargé se sont arrêtées après 300 s sans calcul (2 avec un rendu en
+// SKIP) : render_page.py, oracle-a11y.py et les oracles, parents d'un navigateur, étaient attendus sans délai, et un enfant qui ne rend pas
+// la main suspendait le lanceur pour toujours, verdict écrit ou non. Ce bloc joue la bibliothèque à l'unité (un enfant qui rend la main, un
+// enfant dont le verdict est écrit mais qui reste vivant, un enfant muet), puis le point d'entrée de bout en bout avec un faux render_page.py
+// (fixtures/faux-render-page.py) qui écrit son verdict et ne s'arrête pas, ou n'écrit rien. Chaque descendant « navigateur » est vérifié ARRÊTÉ.
+{
+  console.log('\nlib/lancer-borne.mjs (TF-2957) — un enfant est borné, la main est rendue dès que son verdict est écrit');
+  const { lancerBorne } = await import('./lib/lancer-borne.mjs');
+  const vivant = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const dossierBorne = fs.mkdtempSync(path.join(os.tmpdir(), 'lancer-borne-'));
+  const pidsDe = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean).map(Number) : []);
+  // Filet de la recette : un descendant resté vivant (le code d'avant, ou une régression) est arrêté PAR SON PID, jamais par un motif de nom.
+  const arreterRestes = f => { for (const pid of pidsDe(f)) { try { process.kill(pid, 'SIGKILL'); } catch { /* déjà arrêté */ } } };
+  try {
+    const enfant = fx('enfant-reste-vivant.cjs');
+    const normal = lancerBorne(process.execPath, ['-e', 'console.log(JSON.stringify({ ok: 1 }))'], { delaiS: 60, graceS: 5 });
+    ligne(normal.arret === null && normal.status === 0 && JSON.parse(normal.stdout).ok === 1,
+      `sens vert · un enfant qui rend la main de lui-même : sa sortie et son code sont rendus tels quels, aucun arrêt (obtenu arret ${normal.arret}, exit ${normal.status})`);
+
+    const pidsVerdict = path.join(dossierBorne, 'verdict.pids');
+    const t0 = Date.now();
+    const v = lancerBorne(process.execPath, [enfant, 'verdict', pidsVerdict], { delaiS: 120, graceS: 2 });
+    const dureeV = (Date.now() - t0) / 1000;
+    let jv = null; try { jv = JSON.parse(v.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+    ligne(v.arret === 'apres_verdict' && jv?.verdict === 'PASS' && dureeV < 60,
+      `sens rouge, corrigé · verdict complet écrit puis enfant qui reste vivant : la main est rendue ${dureeV.toFixed(1)} s plus tard avec le verdict lu tel qu'écrit, arrêt « apres_verdict » (obtenu ${v.arret}, ${jv?.verdict})`);
+    ligne(pidsDe(pidsVerdict).length === 1 && pidsDe(pidsVerdict).every(p => !vivant(p)) && jv?.descendant === pidsDe(pidsVerdict)[0],
+      'sens rouge, corrigé · le descendant « navigateur » de cet enfant est arrêté avec lui, par le PID de l\'enfant et son arbre (aucun processus ne reste)');
+    arreterRestes(pidsVerdict);
+
+    const pidsSilence = path.join(dossierBorne, 'silence.pids');
+    const t1 = Date.now();
+    const m = lancerBorne(process.execPath, [enfant, 'silence', pidsSilence], { delaiS: 4, graceS: 2 });
+    const dureeM = (Date.now() - t1) / 1000;
+    ligne(m.arret === 'delai' && m.stdout === '' && dureeM < 60 && pidsDe(pidsSilence).every(p => !vivant(p)) && pidsDe(pidsSilence).length === 1,
+      `sens rouge, corrigé · aucun verdict dans le délai : arrêt « delai » après ${dureeM.toFixed(1)} s, sortie vide, descendant arrêté (obtenu ${m.arret}, ${pidsDe(pidsSilence).length} descendant)`);
+    arreterRestes(pidsSilence);
+
+    const absent = lancerBorne('programme-qui-n-existe-pas-2957', [], { delaiS: 10, graceS: 2 });
+    ligne(absent.error && /exécution impossible/.test(absent.error.message) && absent.arret === null,
+      'porte · un exécutable absent rend une erreur motivée, jamais un verdict (obtenu ' + (absent.error?.message || 'aucune erreur') + ')');
+
+    // De bout en bout : run-oracles-design --rendu avec un faux render_page.py qui écrit son verdict puis ne rend pas la main.
+    const maison = path.join(dossierBorne, 'maison');
+    for (const [source, cible] of [
+      ['faux-render-page.py', ['.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py']],
+      ['faux-oracle-a11y.py', ['.claude', 'skills', 'quality-oracles', 'scripts', 'oracle-a11y.py']],
+    ]) {
+      const dest = path.join(maison, ...cible);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(fx(source), dest);
+    }
+    const lancerRendu = (env, delaiMax) => {
+      const debut = Date.now();
+      const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), fx('rendu-l2-verte.html'), '--rendu', '--json-only'], {
+        encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: delaiMax * 1000,
+        env: { ...process.env, USERPROFILE: maison, HOME: maison, PYTHONUTF8: '1', FAUX_RENDU_MANQUE: '', FAUX_RENDU_MANQUE_AVANT: '', FAUX_RENDU_MANQUE_APRES: '', ...env },
+      });
+      let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+      return { code: r.status, json, rendu_la_main: !r.error, duree: (Date.now() - debut) / 1000 };
+    };
+    const rendusDe = j => (j?.oracles || []).filter(o => /^render_page/.test(o.oracle));
+    const sonde = lancerRendu({}, 120);
+    if (rendusDe(sonde.json).some(o => o.verdict === 'SKIP')) {
+      console.log(`  SKIP  outillage de rendu (Python avec playwright) indisponible : ${rendusDe(sonde.json)[0]?.raison || ''}`);
+      sautes.push('lanceur borné de bout en bout');
+    } else {
+      const pidsRendu = path.join(dossierBorne, 'rendu.pids');
+      const vivantRendu = lancerRendu({ FAUX_RENDU_RESTE_VIVANT: '1', FAUX_RENDU_PID_FICHIER: pidsRendu, FORGE_DESIGN_GRACE_S: '2', FORGE_DESIGN_DELAI_S: '60' }, 150);
+      const arretsDits = rendusDe(vivantRendu.json).flatMap(o => o.non_juge).filter(n => /verdict complet écrit mais processus encore vivant 2 s plus tard/.test(n));
+      ligne(vivantRendu.rendu_la_main && vivantRendu.code === 0 && vivantRendu.json?.verdict === 'PASS' && rendusDe(vivantRendu.json).length === 2 && rendusDe(vivantRendu.json).every(o => o.verdict === 'PASS'),
+        `run-oracles-design --rendu · render_page.py qui écrit son verdict puis ne rend pas la main : le lanceur rend la sienne en ${vivantRendu.duree.toFixed(0)} s, rendu clair ET sombre PASS lus tels qu'écrits, exit 0 (obtenu ${vivantRendu.json?.verdict ?? 'aucun verdict, lanceur resté pris'}, exit ${vivantRendu.code})`);
+      ligne(arretsDits.length === 2,
+        `run-oracles-design --rendu · l'arrêt est DIT, un non_juge par rendu (clair, sombre) : « verdict complet écrit mais processus encore vivant » (obtenu ×${arretsDits.length})`);
+      ligne(pidsDe(pidsRendu).length === 2 && pidsDe(pidsRendu).every(p => !vivant(p)),
+        `run-oracles-design --rendu · les ${pidsDe(pidsRendu).length} navigateurs que render_page.py avait ouverts sont fermés (aucun processus ne reste)`);
+      arreterRestes(pidsRendu);
+
+      const pidsMuet = path.join(dossierBorne, 'muet.pids');
+      const muet = lancerRendu({ FAUX_RENDU_SANS_VERDICT: '1', FAUX_RENDU_PID_FICHIER: pidsMuet, FORGE_DESIGN_DELAI_S: '4', FORGE_DESIGN_GRACE_S: '2' }, 150);
+      const skips = rendusDe(muet.json).filter(o => o.verdict === 'SKIP' && /aucun verdict après 4 s/.test(o.raison || ''));
+      ligne(muet.rendu_la_main && muet.code === 2 && muet.json?.verdict === 'SKIP' && skips.length === 2,
+        `run-oracles-design --rendu · render_page.py muet : SKIP motivé « aucun verdict après 4 s » pour chaque rendu, verdict d'ensemble SKIP exit 2 — jamais PASS (obtenu ${muet.json?.verdict ?? 'aucun verdict, lanceur resté pris'}, exit ${muet.code}, ${muet.duree.toFixed(0)} s)`);
+      ligne(pidsDe(pidsMuet).length === 2 && pidsDe(pidsMuet).every(p => !vivant(p)),
+        `run-oracles-design --rendu · les ${pidsDe(pidsMuet).length} navigateurs du render_page.py muet sont fermés`);
+      arreterRestes(pidsMuet);
+    }
+  } finally {
+    fs.rmSync(dossierBorne, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 // D-108 (b) (29/10/2026), volet 1 — LA FLUIDITÉ SE MESURE DE BOUT EN BOUT, OU ELLE N'EST PAS RENDUE.
 // Le fait : le 27/10, un oracle de fluidité a rendu PASS à « 60 images par seconde » ; la mesure réelle du
 // 28/10 donnait 3,3. Il comptait les rappels de requestAnimationFrame sans attendre le travail du
