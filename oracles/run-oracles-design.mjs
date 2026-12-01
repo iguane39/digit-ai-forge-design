@@ -87,6 +87,10 @@
 // INDÉTERMINÉ) : les juges qui lisent la ressource absente (FEUILLES / SCRIPTS ci-dessous) ne sont pas joués et sont listés au
 // non_juge, render_page.py de même sous --rendu (oracle-a11y, structurel, reste joué). Ce que les autres juges trouvent reste dit.
 //
+// TF-2956 — oracle-contraste-series (CS1, CS2) : la couleur d'une série d'un graphique contre son fond, 3:1 (WCAG 1.4.11), thèmes clair et
+// sombre. Il se joue sur la page rendue par --rendu et sur chaque --instance ; sans l'un ni l'autre, il est dit SANS OBJET à voix haute, comme
+// une page sans série déclarée ni reconnue (data-serie, jeton --series-*, <svg> de graphique). `--oracle contraste-series` le joue seul.
+//
 // TF-2957 — chaque enfant du lanceur (oracles, render_page.py, oracle-a11y.py) est BORNÉ (lib/lancer-borne.mjs) : 240 s sans verdict complet
 // (FORGE_DESIGN_DELAI_S) rendent SKIP motivé, et un enfant dont le verdict est écrit en entier mais qui ne rend pas la main sous 10 s
 // (FORGE_DESIGN_GRACE_S) est arrêté AVEC ses navigateurs, son verdict lu tel qu'écrit et l'arrêt dit au non_juge. Jamais un PASS par défaut.
@@ -766,7 +770,7 @@ function passeFichier(fichier, { muet = false } = {}) {
   if (seul) {
     // TF-2043 : l'oracle de valeur affichée se joue HORS de cette passe (voir plus bas) — sur la copie
     // sans socle, dans le dossier temporaire, il ne retrouverait pas la déclaration voisine de la page.
-    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette') return [];
+    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series') return [];
     const script = `oracle-${seul}.mjs`;
     const avecTokens = ['oracle-tokens.mjs', 'oracle-declencheurs.mjs', 'oracle-surcouche.mjs', 'oracle-perceptibilite.mjs'].includes(script);
     return [lancer(script, avecTokens && opt('--tokens') ? [fichier, '--tokens', opt('--tokens')] : [fichier])];
@@ -1080,6 +1084,30 @@ if (!seul) {
   } else {
     sansObjet.push('oracle-fluidite : SANS OBJET — aucun canevas WebGL animé (getContext webgl + requestAnimationFrame) lisible dans le document ; '
       + 'une page dont le moteur 3D est embarqué ailleurs se juge avec --fluidite');
+  }
+}
+
+// ── TF-2956 · la couleur d'une série contre son fond ──
+// 31 couleurs de séries sous 3:1 passaient toutes les critiques le 28/11/2026 : aucun juge ne lisait la couleur d'un graphique. Elle se
+// MESURE AU RENDU (couleur calculée, fond effectif, deux thèmes) : sur la page rendue par --rendu, sur chaque --instance servie, ou seule
+// (--oracle contraste-series). Hors de la passe du socle, comme l'exploitabilité : un navigateur, pas un fichier. Sans rendu ni instance,
+// il n'est ni lancé ni en échec : il est dit SANS OBJET à voix haute. Une page sans série déclarée ni reconnue est dite SANS OBJET aussi.
+if (!seul || seul === 'contraste-series') {
+  const cibleSeries = instances.length ? instances : (rendu || seul ? [fichierJuge] : []);
+  if (cibleSeries.length) {
+    const r = lancer('oracle-contraste-series.mjs', [...cibleSeries,
+      ...(etatConnexion && instances.length ? ['--etat-connexion', etatConnexion] : []), ...(certificatLocal ? ['--accepter-certificat-local'] : [])]);
+    const sansSerie = (r.non_juge || []).find(n => /^aucune série à juger/.test(n));
+    if (r.verdict === 'SKIP' && !r.raison && sansSerie) {
+      if (!seul) sansObjet.push(`oracle-contraste-series : SANS OBJET — ${sansSerie}`);
+      else resultats.push(citerLaCible({ ...r, raison: sansSerie }));
+    } else {
+      if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.non_juge || []).slice(-1)[0] || 'non jugé';
+      resultats.push(citerLaCible(r));
+    }
+  } else {
+    sansObjet.push('oracle-contraste-series : SANS OBJET — ni --rendu ni --instance : la couleur d\'une série se mesure sur la page rendue (couleur calculée contre son fond effectif, thèmes clair et sombre), '
+      + 'jamais sur le fichier ; un graphique dont la page ne fait pas rendre ses séries n\'a pas été mesuré (ajouter --rendu ou --instance <url>)');
   }
 }
 

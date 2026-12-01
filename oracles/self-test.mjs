@@ -1169,6 +1169,18 @@ const CAS = [
     verte: [fx('fidelite-maquette/page-fidele.html'), '--maquette', fx('fidelite-maquette/maquette.html')],
     rouge: [fx('fidelite-maquette/page-infidele.html'), '--maquette', fx('fidelite-maquette/maquette.html'), '--admettre', 'liste=court'],
   },
+  {
+    // TF-2956 (décision R-58 du 01/12/2026) — LA COULEUR D'UNE SÉRIE SE DISTINGUE DE SON FOND. 31 couleurs de séries de deux tableaux de bord,
+    // sous 3:1 contre la surface des panneaux, passaient toutes les critiques le 28/11/2026 : aucun oracle ne lisait la couleur d'un graphique.
+    // Les deux fixtures sont le même tableau de bord (trois barres SVG, trois pastilles de légende déclarées, trois jetons --series-N, deux
+    // thèmes). La verte tient 3:1 au moins en clair (de 5,0:1 à 6,7:1) et en sombre (de 7,0:1 à 10,6:1) ; la rouge porte des pastels sur la
+    // surface claire (1,4:1 à 1,7:1) et des teintes sombres sur la surface sombre (1,7:1 à 2,0:1) : CS1 (marques) et CS2 (jetons), les deux thèmes.
+    rendu: true,
+    oracle: 'oracle-contraste-series.mjs',
+    regles: ['CS1', 'CS2'],
+    verte: [fx('contraste-series-verte.html')],
+    rouge: [fx('contraste-series-rouge.html')],
+  },
 ];
 
 const OUTILLAGE_RENDU = detecterOutillageRendu();
@@ -5282,6 +5294,107 @@ if (!OUTILLAGE_DOCUMENT.ok) {
     }
   } finally {
     fs.rmSync(dossierBorne, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// TF-2956 (décision R-58 du 01/12/2026) — oracle-contraste-series AU DÉTAIL, puis dans la critique (run-oracles-design). L'agrégat est joué
+// avec un faux render_page.py (fixtures/faux-render-page.py) dans un faux dossier personnel : le rendu de la page par l'oracle est réel
+// (Playwright), celui de render_page.py ne l'est pas, ce qui est jugé ici est l'entrée de l'oracle dans le point d'entrée unique.
+{
+  console.log('\noracle-contraste-series (TF-2956) — la couleur d\'une série contre son fond, aux deux sens, puis dans la critique');
+  if (!OUTILLAGE_RENDU.ok) {
+    console.log(`  SKIP  outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+    sautes.push('oracle-contraste-series (détail)');
+  } else {
+    const dossierCS = fs.mkdtempSync(path.join(os.tmpdir(), 'contraste-series-'));
+    try {
+      const lancerCS = (page, ...plus) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'oracle-contraste-series.mjs'), page, ...plus, '--json-only'], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+        let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+        const durs = (json?.findings || []).filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
+        return { code: r.status, json, durs, regles: [...new Set(durs.map(f => f.regle))].sort().join(' ') };
+      };
+      const cs = nom => fx(nom);
+
+      const vert = lancerCS(cs('contraste-series-verte.html'));
+      ligne(vert.code === 0 && vert.json?.verdict === 'PASS' && vert.durs.length === 0 && vert.json?.findings?.[0]?.msg === 'CS1–CS2 sans écart'
+        && vert.json.non_juge.some(n => /^mesuré : 6 marque\(s\) de série et 3 jeton\(s\) de série sur 1 page\(s\)/.test(n)),
+        `sens vert · trois séries à 3:1 au moins en clair et en sombre : PASS exit 0, « CS1–CS2 sans écart », et le non_juge dit ce qui a été mesuré (6 marques, 3 jetons) (obtenu ${vert.json?.verdict}, exit ${vert.code})`);
+
+      const rouge = lancerCS(cs('contraste-series-rouge.html'));
+      const cs1 = rouge.durs.filter(f => f.regle === 'CS1'), cs2 = rouge.durs.filter(f => f.regle === 'CS2');
+      ligne(rouge.code === 1 && cs1.length === 6 && cs2.length === 6,
+        `sens rouge · pastels sur le clair, teintes sombres sur le sombre : FAIL exit 1, CS1 ×6 (3 couleurs × 2 thèmes, marques groupées) et CS2 ×6 (3 jetons × 2 thèmes) (obtenu CS1 ×${cs1.length}, CS2 ×${cs2.length}, exit ${rouge.code})`);
+      ligne(cs1.some(f => /#F6D6A8 sur #FFFFFF, contraste 1\.39:1 < 3:1.*thème clair/.test(f.msg)) && cs1.some(f => /#1E3A8A sur #111827, contraste 1\.71:1 < 3:1.*thème sombre/.test(f.msg))
+        && cs2.some(f => /--series-1 : couleur #F6D6A8 sur #FFFFFF \(--surface\), contraste 1\.39:1/.test(f.msg)),
+        'sens rouge · la couleur CALCULÉE, le fond effectif, le rapport et le thème sont dits (#F6D6A8 sur #FFFFFF à 1,39:1 en clair ; #1E3A8A sur #111827 à 1,71:1 en sombre ; jeton --series-1 contre --surface)');
+      ligne(cs1.every(f => /série .*\[data-serie=|série (rect|path)/.test(f.msg)) && !rouge.json.findings.some(f => /grille/.test(f.msg)),
+        'sens rouge · les séries sont nommées (data-serie, forme du graphique) et les lignes de grille du graphique, nommées « grille », ne sont pas jugées comme des séries');
+
+      // Pas de série déclarée ni reconnue : SKIP motivé que l'agrégat dit SANS OBJET, jamais un PASS.
+      const sans = lancerCS(cs('tokens-verte.html'));
+      ligne(sans.code === 2 && sans.json?.verdict === 'SKIP' && /^aucune série à juger dans le document/.test(sans.json?.non_juge?.[0] || ''),
+        `sens SANS OBJET · une page sans série déclarée ni reconnue : SKIP exit 2, « aucune série à juger » en tête du non_juge — jamais un PASS (obtenu ${sans.json?.verdict}, exit ${sans.code})`);
+
+      // Un dégradé n'a pas de couleur unique : compté, dit, non mesuré (et la page, sans autre série, reste SANS OBJET).
+      const degrade = path.join(dossierCS, 'degrade.html');
+      fs.writeFileSync(degrade, '<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Dégradé</title></head><body style="background:#fff"><figure>'
+        + '<svg role="img" aria-label="Série en dégradé" width="300" height="150" viewBox="0 0 300 150"><defs><linearGradient id="g"><stop offset="0" stop-color="#ddd"/><stop offset="1" stop-color="#eee"/></linearGradient></defs>'
+        + '<rect x="10" y="10" width="100" height="100" fill="url(#g)"/><rect x="150" y="30" width="100" height="100" fill="#1D4ED8"/></svg></figure></body></html>', 'utf8');
+      const d = lancerCS(degrade);
+      ligne(d.code === 0 && d.json?.verdict === 'PASS' && d.json.non_juge.some(n => /^1 série\(s\) peinte\(s\) par un dégradé, un motif ou une image : couleur non mesurée/.test(n)),
+        `non jugé dit · une série en dégradé n'est pas mesurée et le dit au non_juge, l'autre (#1D4ED8 sur blanc) est jugée : PASS exit 0 (obtenu ${d.json?.verdict}, exit ${d.code})`);
+
+      // Les portes : cible absente, certificat hors boucle locale.
+      const absente = lancerCS(path.join(dossierCS, 'absente.html'));
+      ligne(absente.code === 2 && absente.json?.verdict === 'SKIP' && /cible introuvable/.test(absente.json?.non_juge?.[0] || ''), 'porte · une cible introuvable rend SKIP exit 2 avec son motif, jamais PASS');
+      const tiers = lancerCS('https://exemple.invalid/page', '--accepter-certificat-local');
+      ligne(tiers.code === 2 && tiers.json?.verdict === 'SKIP' && /REFUSÉ/.test(tiers.json?.non_juge?.[0] || ''), 'porte · --accepter-certificat-local refusé pour un hôte hors boucle locale : SKIP exit 2, rien n\'est jugé');
+
+      // Dans la critique : run-oracles-design, avec un faux dossier personnel (render_page.py et oracle-a11y.py factices).
+      const maison = path.join(dossierCS, 'maison');
+      for (const [source, cible] of [
+        ['faux-render-page.py', ['.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py']],
+        ['faux-oracle-a11y.py', ['.claude', 'skills', 'quality-oracles', 'scripts', 'oracle-a11y.py']],
+      ]) {
+        const dest = path.join(maison, ...cible);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(fx(source), dest);
+      }
+      const agreger = (page, ...plus) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), page, ...plus, '--json-only'], {
+          encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, USERPROFILE: maison, HOME: maison, PYTHONUTF8: '1' },
+        });
+        let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+        const o = (json?.oracles || []).find(x => x.oracle === 'oracle-contraste-series');
+        return { code: r.status, json, o, sansObjet: (json?.non_juge || []).filter(n => /^oracle-contraste-series : SANS OBJET/.test(n)) };
+      };
+      const sonde = agreger(cs('contraste-series-verte.html'), '--rendu');
+      if ((sonde.json?.oracles || []).some(x => /^render_page/.test(x.oracle) && x.verdict === 'SKIP')) {
+        console.log('  SKIP  critique de bout en bout : outillage de rendu (Python avec playwright) indisponible pour render_page.py factice');
+        sautes.push('oracle-contraste-series (critique)');
+      } else {
+        ligne(sonde.o?.verdict === 'PASS' && sonde.sansObjet.length === 0,
+          `critique · --rendu sur la page verte : oracle-contraste-series est joué et PASS (obtenu ${sonde.o?.verdict ?? 'absent'})`);
+        const r = agreger(cs('contraste-series-rouge.html'), '--rendu');
+        ligne(r.o?.verdict === 'FAIL' && r.o.findings.some(f => f.regle === 'CS1') && r.o.findings.some(f => f.regle === 'CS2') && r.o.ecarts_durs === 12,
+          `critique · --rendu sur la page rouge : oracle-contraste-series FAIL (CS1 ×6, CS2 ×6) dans l'agrégat — des couleurs de séries sous 3:1 ne passent plus la critique (obtenu ${r.o?.verdict ?? 'absent'}, ${r.o?.ecarts_durs} écarts durs)`);
+        const statique = agreger(cs('contraste-series-rouge.html'));
+        ligne(statique.o === undefined && statique.sansObjet.length === 1 && /ni --rendu ni --instance/.test(statique.sansObjet[0]),
+          'critique · sans --rendu ni --instance : le juge n\'est pas lancé et le dit SANS OBJET à voix haute, jamais un PASS muet');
+        const instance = agreger(cs('contraste-series-verte.html'), '--instance', cs('contraste-series-rouge.html'));
+        ligne(instance.o?.verdict === 'FAIL' && instance.o.findings.some(f => f.regle === 'CS1'),
+          `critique · --instance : l'écran servi est jugé lui-même, la page rouge servie rend FAIL même si la page de conception est verte (obtenu ${instance.o?.verdict ?? 'absent'})`);
+        const seul = agreger(cs('contraste-series-rouge.html'), '--oracle', 'contraste-series');
+        ligne(seul.json?.oracles?.length === 1 && seul.o?.verdict === 'FAIL' && seul.code === 1,
+          `critique · --oracle contraste-series joue ce seul juge sur la page rendue (obtenu ${seul.json?.oracles?.length} oracle, ${seul.o?.verdict}, exit ${seul.code})`);
+        const sansSerie = agreger(cs('tokens-verte.html'), '--rendu');
+        ligne(sansSerie.o === undefined && sansSerie.sansObjet.length === 1 && /aucune série à juger/.test(sansSerie.sansObjet[0]),
+          'critique · une page sans série : SANS OBJET dit, l\'agrégat ne tombe pas en INDÉTERMINÉ pour autant');
+      }
+    } finally {
+      fs.rmSync(dossierCS, { recursive: true, force: true, maxRetries: 5 });
+    }
   }
 }
 

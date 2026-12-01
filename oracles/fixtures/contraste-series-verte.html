@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fixture verte — oracle-contraste-series</title>
+<!-- provenance : TF-2956 (décision R-58 du 01/12/2026). Un tableau de bord à deux thèmes : trois séries tracées en barres dans un graphique SVG,
+     trois pastilles de légende déclarées (data-serie), et leurs jetons --series-0 à --series-2. Chaque couleur de série tient 3:1 au moins
+     contre la surface qui la porte, en clair (#FFFFFF) comme en sombre (#111827). Attendu : PASS, exit 0, CS1 et CS2 sans écart. -->
+<style>
+  :root {
+    --page: #F3F4F6;
+    --surface: #FFFFFF;
+    --texte: #111827;
+    --series-0: #1D4ED8;
+    --series-1: #B45309;
+    --series-2: #047857;
+  }
+  :root[data-theme="dark"] {
+    --page: #0B1020;
+    --surface: #111827;
+    --texte: #F9FAFB;
+    --series-0: #60A5FA;
+    --series-1: #FBBF24;
+    --series-2: #34D399;
+  }
+  body { margin: 0; padding: 24px; background: var(--page); color: var(--texte); font-family: sans-serif; }
+  .panneau { background: var(--surface); padding: 16px; max-width: 520px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .legende { display: flex; gap: 16px; margin: 0 0 12px; padding: 0; list-style: none; }
+  .legende i { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+  .s0 { background: var(--series-0); } .s1 { background: var(--series-1); } .s2 { background: var(--series-2); }
+  svg { display: block; width: 480px; height: 200px; }
+  .grille { stroke: var(--texte); stroke-opacity: 0.12; }
+  .barre-0 { fill: var(--series-0); } .barre-1 { fill: var(--series-1); } .barre-2 { fill: var(--series-2); }
+</style>
+</head>
+<body>
+  <div class="panneau">
+    <h1>Consommation par équipe</h1>
+    <ul class="legende">
+      <li><i class="s0" data-serie="Équipe A"></i>Équipe A</li>
+      <li><i class="s1" data-serie="Équipe B"></i>Équipe B</li>
+      <li><i class="s2" data-serie="Équipe C"></i>Équipe C</li>
+    </ul>
+    <svg role="img" aria-label="Consommation par équipe : A 60, B 90, C 40" viewBox="0 0 480 200">
+      <line class="grille" x1="0" y1="50" x2="480" y2="50"/>
+      <line class="grille" x1="0" y1="100" x2="480" y2="100"/>
+      <line class="grille" x1="0" y1="150" x2="480" y2="150"/>
+      <rect class="barre-0" x="40" y="80" width="100" height="120"/>
+      <rect class="barre-1" x="190" y="20" width="100" height="180"/>
+      <rect class="barre-2" x="340" y="120" width="100" height="80"/>
+    </svg>
+  </div>
+</body>
+</html>
