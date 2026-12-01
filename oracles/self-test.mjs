@@ -126,6 +126,16 @@ const CAS = [
     rouge: [fx('tokens-rouge.html')],
   },
   {
+    // TF-2955 (décision R-58 du 01/12/2026) — la négation du thème sombre est un bloc CLAIR. `:root[data-theme="light"]:not([data-theme=dark])`
+    // porte « dark » dans son sélecteur : T4 le lisait comme un bloc sombre et déclarait chaque jeton « défini en sombre seulement ».
+    // La verte pose le clair en négation, le sombre en [data-theme="dark"], parité complète : PASS. La rouge est sa jumelle privée d'UN jeton
+    // sombre (--signal) : T4 bloquant « défini en clair mais absent du thème sombre », ce qui prouve que le bloc en négation est lu en clair.
+    oracle: 'oracle-tokens.mjs',
+    regles: ['T4'],
+    verte: [fx('tokens-t4-negation-verte.html')],
+    rouge: [fx('tokens-t4-negation-rouge.html')],
+  },
+  {
     // TF-1123 (mesuré le 14/09/2026 sur Produit-62, RD-18) — T1 cherchait des couleurs
     // littérales dans la valeur ENTIÈRE d'une déclaration sans écarter l'intérieur d'un
     // var() : le REPLI d'un var(--jeton, <repli>) comptait comme une couleur en dur, alors
@@ -3303,6 +3313,25 @@ for (const cas of CAS) {
   } finally {
     fs.rmSync(dossier, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+// TF-2955 (décision R-58 du 01/12/2026) — T4 au détail : un bloc `:root[data-theme="light"]:not([data-theme=dark])` est le thème CLAIR.
+// Verte : parité complète, aucun écart T4 ; rouge : le seul écart T4 est le jeton clair absent du sombre, jamais « défini en sombre seulement ».
+{
+  console.log(String.fromCharCode(10) + 'oracle-tokens T4 (TF-2955) — la négation du thème sombre est un bloc clair');
+  const jouerT4 = nom => {
+    const r = spawnSync(process.execPath, [path.join(ici, 'oracle-tokens.mjs'), fx(nom), '--json-only'], { encoding: 'utf8' });
+    const j = JSON.parse(r.stdout.trim());
+    return { code: r.status, j, t4: j.findings.filter(x => x.regle === 'T4' && x.sev !== 'info') };
+  };
+  const nv = jouerT4('tokens-t4-negation-verte.html');
+  ligne(nv.code === 0 && nv.j.verdict === 'PASS' && nv.t4.length === 0,
+    `T4 sens vert · le clair écrit en négation du sombre, parité complète : aucun écart T4, PASS exit 0 (obtenu ${nv.j.verdict}, exit ${nv.code}, T4 ×${nv.t4.length})`);
+  const nr = jouerT4('tokens-t4-negation-rouge.html');
+  ligne(nr.code === 1 && nr.t4.length === 1 && nr.t4[0].sev === 'bloquant' && /« --signal » défini en clair mais absent du thème sombre/.test(nr.t4[0].msg),
+    `T4 sens rouge · un jeton du bloc en négation absent du sombre : un seul T4 bloquant, sur --signal (obtenu ${nr.t4.map(x => x.sev + ' ' + x.msg.slice(0, 60)).join(' | ') || '—'})`);
+  ligne(!nr.t4.some(x => /défini en sombre seulement/.test(x.msg)),
+    'T4 · aucun jeton du bloc en négation n\'est plus déclaré « défini en sombre seulement »');
 }
 
 // TF-1906 — variantes d'écriture d'une déclaration multiple (en plus de la paire de fixtures) : racine

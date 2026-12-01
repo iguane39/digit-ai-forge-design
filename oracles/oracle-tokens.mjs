@@ -87,7 +87,10 @@ const estBlocToken = r =>
 // n'est PAS le theme sombre — check_html G1 le refuse. Ses jetons ne sont lus ni en clair ni en
 // sombre, et la forme auto-sombre se signale en avertissement (troisieme vague du 15/10, suite TF-1771).
 const estAutoSombre = r => r.atRules.some(a => /prefers-color-scheme\s*:\s*dark/i.test(a));
-const estSombre = r => !estAutoSombre(r) && /dark/i.test(r.selector);
+// TF-2955 — la négation du thème sombre est un bloc CLAIR : `:root[data-theme="light"]:not([data-theme=dark])` porte « dark »
+// dans son sélecteur, mais ne vaut que hors du thème sombre. Le « dark » d'un :not(…) est écarté avant de juger le sélecteur.
+const sansNegation = s => s.replace(/:not\((?:[^()]|\([^()]*\))*\)/gi, '');
+const estSombre = r => !estAutoSombre(r) && /dark/i.test(sansNegation(r.selector));
 // TF-1057 (mesuré le 11/09 sur Produit-62, RD-16) — un bloc `@media print` peut
 // redéclarer `:root, :root[data-theme="dark"] { --bg:#FFFFFF; … }` pour l'impression :
 // le SÉLECTEUR porte « dark », mais la VALEUR n'appartient à aucun des deux thèmes
