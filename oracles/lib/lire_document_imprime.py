@@ -7,7 +7,8 @@ l'oracle les juge. Il ne juge rien lui-même.
 
 Usage : python lire_document_imprime.py <fichier.pdf|.pptx>
 Sortie (stdout, JSON) :
-  { "format": "pdf"|"pptx", "pages": [ { "n": 1, "largeur": pt, "hauteur": pt, "fond": "#RRGGBB"|null,
+  { "format": "pdf"|"pptx", "metadonnees": { "createur", "producteur" },   # PDF seulement (TF-2979) : créateur et producteur déclarés par le fichier
+    "pages": [ { "n": 1, "largeur": pt, "hauteur": pt, "fond": "#RRGGBB"|null,
       "tableaux": [ { "x", "y", "w", "h" } ],     # PDF seulement (TF-2892) : les tableaux lus par leurs traits, 2 lignes et 2 colonnes au moins
       "elements": [ { "type": "forme"|"texte"|"image", "x", "y", "w", "h",   # points, origine en haut à gauche
           forme : "fond": "#RRGGBB"|null, "opacite": 0..1, "indecidable": "dégradé"|"motif"|null
@@ -121,7 +122,9 @@ def lire_pdf(chemin):
     if ordre_pdf:
         NON_JUGE.append("l'ordre de peinture entre un texte et un aplat n'est pas lu dans un PDF : le texte est supposé au-dessus des aplats qui le contiennent")
         NON_JUGE.append("le fond d'une page PDF est supposé blanc (le papier) ; un aplat de page entière dessiné par le document est lu comme n'importe quel aplat")
-    return {'format': 'pdf', 'pages': pages}
+    # TF-2979, TF-2982 : ce que l'exporteur déclare de lui-même ; l'oracle y reconnaît le PDF d'une présentation.
+    meta = doc.metadata or {}
+    return {'format': 'pdf', 'pages': pages, 'metadonnees': {'createur': meta.get('creator') or '', 'producteur': meta.get('producer') or ''}}
 
 
 # ── PPTX ────────────────────────────────────────────────────────────────────

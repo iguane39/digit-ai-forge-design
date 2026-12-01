@@ -14,6 +14,10 @@ Chaque paire est la même page avant et après le défaut. Dépendances : python
   programme-sans-trait-verte.pdf             DP4 (TF-2892, 2e passe) : un tableau SANS trait ni aplat de cellule
   colonnes-texte-rouge.pdf                   DP4 (TF-2892, 2e passe) : deux colonnes de texte non alignées, DP4 reste rouge
   programme-lignes-fusionnees-verte.pdf      DP4 (TF-2892, 3e passe) : un tableau sans trait dont les lignes sont fusionnées en blocs
+  cartes-pointillees-verte.pdf / -rouge.pdf  DP1, DP2 (TF-2978) : cartes à bord en tirets, imprimées par Chromium (Playwright requis)
+  deck-colonnes-verte.pdf / -rouge.pdf       DP4 (TF-2979) : diapositive de 3 colonnes d'encadrés de hauteurs différentes ; la verte porte les
+                                             métadonnées d'un export PowerPoint (DP4 non jouée), la rouge est la même page sans elles
+  deck-intercalaire-verte.pdf / -rouge.pdf   DP5 (TF-2982) : deck de 3 diapositives dont un intercalaire ; mêmes métadonnées, mêmes jumelles
 """
 import os
 
@@ -260,6 +264,68 @@ def colonnes_tableau():
     pdf('colonnes-tableau-rouge.pdf', dessiner)
 
 
+def pdf_diapositives(nom, dessiner, presentation):
+    """Un PDF de DIAPOSITIVES (16/9, 960 × 540 pt, le format d'une présentation PowerPoint). `presentation` pose les métadonnées que
+    l'export PDF de PowerPoint écrit (créateur et producteur « Microsoft® PowerPoint® … ») ; sans elles, le même PDF est celui d'une page
+    quelconque : l'oracle le juge comme une page imprimée (TF-2979, TF-2982)."""
+    from reportlab.pdfgen import canvas
+    c = canvas.Canvas(os.path.join(ICI, nom), pagesize=(960, 540), invariant=1)
+    exporteur = 'Microsoft® PowerPoint® pour Microsoft 365' if presentation else 'ReportLab PDF Library'
+    c.setCreator(exporteur)
+    c.setProducer(exporteur)
+    dessiner(c)
+    c.save()
+
+
+def aplat_diapo(c, x, y, w, h, fond):  # y mesuré depuis le haut de la diapositive (540 pt)
+    c.setFillColor(hexc(fond))
+    c.rect(x, 540 - y - h, w, h, stroke=0, fill=1)
+
+
+def ligne_diapo(c, x, y, contenu, taille, couleur, gras=False):
+    c.setFillColor(hexc(couleur))
+    c.setFont('Helvetica-Bold' if gras else 'Helvetica', taille)
+    c.drawString(x, 540 - y, contenu)
+
+
+def deck_colonnes(presentation):
+    """TF-2979 (décision R-58 du 01/12/2026) : une diapositive de schéma de flux, trois colonnes d'encadrés de hauteurs différentes
+    (250, 160 et 90 pt), chacune sous son intitulé. Sur une page imprimée, c'est un déséquilibre de colonnes (DP4 : 3 écarts de 24,7 à 56,4 mm) ;
+    sur une diapositive, c'est la composition. Verte : métadonnées de PowerPoint, DP4 non jouée, PASS. Rouge : la même page sans elles,
+    DP4 la lit comme des colonnes de page et la refuse."""
+    def dessiner(c):
+        ligne_diapo(c, 48, 70, 'Parcours de la demande', 28, '#111827', True)
+        for x0, titre, hauteur, etapes in ((48, 'Avant', 250, ('Dépôt de la demande', 'Pièces jointes', 'Premier tri')),
+                                           (348, 'Pendant', 160, ('Instruction', 'Avis du comité')),
+                                           (648, 'Après', 90, ('Décision notifiée',))):
+            ligne_diapo(c, x0, 130, titre, 18, '#111827', True)
+            aplat_diapo(c, x0, 150, 264, hauteur, '#F1F5F9')
+            for i, etape in enumerate(etapes):
+                ligne_diapo(c, x0 + 14, 182 + i * 36, etape, 14, '#111827')
+        c.showPage()
+    pdf_diapositives('deck-colonnes-verte.pdf' if presentation else 'deck-colonnes-rouge.pdf', dessiner, presentation)
+
+
+def deck_intercalaire(presentation):
+    """TF-2982 (décision R-58 du 01/12/2026) : un deck de 3 diapositives dont la deuxième est un INTERCALAIRE (un titre de partie sur fond
+    sombre, rien dessous). Sur une page imprimée, la page 2 s'arrête 50 mm plus haut que la plus pleine (DP5) ; sur une présentation,
+    un intercalaire est fait ainsi. Verte : métadonnées de PowerPoint, DP5 non jouée, PASS. Rouge : la même page sans elles, DP5 la refuse."""
+    def contenu(c, titre):
+        ligne_diapo(c, 48, 70, titre, 28, '#111827', True)
+        for i in range(10):
+            ligne_diapo(c, 48, 130 + i * 32, 'Point %d : un constat posé, sa cause et le geste prévu.' % (i + 1), 14, '#111827')
+
+    def dessiner(c):
+        contenu(c, 'Contexte')
+        c.showPage()
+        aplat_diapo(c, 0, 0, 960, 540, '#0B1F3A')
+        ligne_diapo(c, 48, 270, 'Partie 2 : la démarche', 32, '#F9FAFB', True)
+        c.showPage()
+        contenu(c, 'Démarche')
+        c.showPage()
+    pdf_diapositives('deck-intercalaire-verte.pdf' if presentation else 'deck-intercalaire-rouge.pdf', dessiner, presentation)
+
+
 def cartes_pointillees(rouge):
     """TF-2978 (décision R-58 du 01/12/2026) : des cartes à fond clair (#EFFDFB), bord de 2 px en tirets (`dashed`) foncé (#0C7369) et
     texte de la couleur du bord, IMPRIMÉES PAR CHROMIUM (lib/imprimer_page.py) : c'est Chromium qui dessine une bordure en tirets comme des
@@ -292,6 +358,8 @@ if __name__ == '__main__':
         livret(r)
         colonnes(r)
         cartes_pointillees(r)
+        deck_colonnes(not r)
+        deck_intercalaire(not r)
     filet()
     programme()
     colonnes_tableau()

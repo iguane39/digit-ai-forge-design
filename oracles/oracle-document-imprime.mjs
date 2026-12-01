@@ -24,6 +24,9 @@
 //   DP5  vide sous le contenu (PDF) : une page suivie d'une autre s'arrête plus haut que la page la plus pleine,
 //        de plus du seuil — les 19,8 mm sous les cartes de la page 1
 //
+// DP4 et DP5 sont des règles de PAGE IMPRIMÉE : sur un PDF exporté d'une présentation (métadonnées PowerPoint ou Impress), elles ne sont
+// pas jouées, et la sortie le dit (non_juge, plage « DP1–DP3 », ligne de synthèse) : jamais un PASS silencieux (TF-2979, TF-2982).
+//
 // Seuils : DP1 et DP2 sont des constantes de norme ou de la règle S1 ; DP4 et DP5 ont UN seuil de 10 mm (--seuil-mm), posé
 // entre les deux mesures du retour (19,8 mm refusés, 5,3 mm acceptés) : c'est un réglage de la forge, à réviser sur les
 // retours des produits. Une page où l'écart est VOULU (un saut de page par section) se déclare par --pages-libres 3,5 :
@@ -43,7 +46,10 @@ import { parse as couleur, contrast } from './lib/color.mjs';
 import { plageDeRegles } from './lib/regles-jouees.mjs';
 // TF-2287 — les règles que l'oracle JOUE, déclarées UNE fois ; la plage citée à la sortie en dérive, jamais écrite en dur.
 const REGLES_JOUEES = ['DP1', 'DP2', 'DP3', 'DP4', 'DP5'];
-const PLAGE_JOUEE = plageDeRegles(REGLES_JOUEES);
+// TF-2979 et TF-2982 — un PDF issu d'une présentation (PowerPoint, Impress) n'est pas une page imprimée : DP4 et DP5 n'y sont pas jouées,
+// et la plage citée à la sortie ne les cite plus (sous-plage dérivée d'une seconde liste, comme oracle-images, TF-2293).
+const REGLES_SANS_OBJET_DECK = ['DP4', 'DP5'];
+let PLAGE_JOUEE = plageDeRegles(REGLES_JOUEES);
 
 const DOM = 'Support imprimé ou projeté : PPTX et PDF';
 const ici = path.dirname(fileURLToPath(import.meta.url));
@@ -136,6 +142,17 @@ const estPdf = doc.format === 'pdf';
 const nature = imprime ? 'page' : (estPdf ? 'page' : 'diapositive');
 const lieu = p => `${nature} ${p.n}`;
 if (!doc.pages.length) { NJ.push('document sans page ni diapositive : rien à juger'); sortir('SKIP', 2); }
+
+// ── TF-2979, TF-2982 · un PDF de présentation n'est pas une page imprimée ──
+// Détection RETENUE : les métadonnées du PDF, créateur et producteur (« Microsoft® PowerPoint® … » pour l'export de PowerPoint, « Impress »
+// pour celui de LibreOffice). C'est ce que l'exporteur déclare lui-même : un fait du fichier, qui ne dépend pas de la mise en page.
+// Détection ÉCARTÉE : le format de la page (16/9 ou 4/3 à l'italienne). Il se trompe dans les deux sens : une page HTML ou un livret
+// imprimé à l'italienne en 16/9 serait dispensé à tort de DP4 et DP5, et une présentation exportée en A4 ou à un format libre échapperait.
+// Une page HTML imprimée par Chromium (`imprime`) n'est jamais une présentation, quelles que soient ses métadonnées.
+const metadonneesPdf = doc.metadonnees || {};
+const PRESENTATION = /\b(PowerPoint|Impress)\b/i;
+const deckPdf = estPdf && !imprime && PRESENTATION.test(`${metadonneesPdf.createur || ''} ${metadonneesPdf.producteur || ''}`);
+if (deckPdf) PLAGE_JOUEE = plageDeRegles(REGLES_JOUEES.filter(r => !REGLES_SANS_OBJET_DECK.includes(r)));
 
 // ── Géométrie ──
 const contient = (e, cx, cy) => cx >= e.x && cx <= e.x + e.w && cy >= e.y && cy <= e.y + e.h;
@@ -276,6 +293,11 @@ for (const p of doc.pages) {
 // ── DP4 · équilibre des colonnes, DP5 · vide sous le contenu — lus sur le PDF imprimé ──
 if (!estPdf) {
   NJ.push('DP4 et DP5 non jouées : l\'équilibre des colonnes et le vide sous le contenu se lisent sur le PDF IMPRIMÉ (TF-2385) ; un PPTX n\'est pas paginé par le moteur d\'impression — exporter en PDF, puis rejouer cet oracle');
+} else if (deckPdf) {
+  NJ.push(`${plageDeRegles(REGLES_SANS_OBJET_DECK)} non jouées : ce PDF est issu d'une présentation (créateur « ${metadonneesPdf.createur || '—'} », producteur « ${metadonneesPdf.producteur || '—'} »). ` +
+    'DP4 lirait les encadrés d\'un schéma comme des colonnes de page, et DP5 mesurerait le vide sous le dernier bloc d\'une diapositive contre la diapositive la plus pleine, un intercalaire compris : ' +
+    'ce sont des règles de page imprimée, la diapositive est une composition libre (TF-2979, TF-2982). DP1 à DP3 restent jouées. ' +
+    'La détection lit les métadonnées du PDF (PowerPoint, Impress) : un export sans ces métadonnées, ou par un pilote d\'impression, est jugé comme une page ; --pages-libres exempte alors ses pages');
 } else {
   const modele = doc.pages.map(p => {
     const cartes = p.elements.filter(e => e.type === 'forme' && e.fond !== null && e.w >= 40 && e.h >= 30 && !PLEINE_PAGE(p, e));
@@ -371,6 +393,6 @@ F.sort((a, b) => ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[a.sev] 
 const dur = F.filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
 if (!jsonOnly) process.stderr.write(dur.length
   ? `FAIL — ${dur.length} écart(s) dur(s) sur ${doc.pages.length} ${nature}(s) (${doc.format})\n`
-  : `PASS — ${doc.pages.length} ${nature}(s) (${doc.format}), ${PLAGE_JOUEE} sans écart dur\n`);
+  : `PASS — ${doc.pages.length} ${nature}(s) (${doc.format}), ${PLAGE_JOUEE} sans écart dur${deckPdf ? ` ; ${plageDeRegles(REGLES_SANS_OBJET_DECK)} NON JOUÉES (PDF issu d'une présentation)` : ''}\n`);
 if (dur.length) sortir('FAIL', 1);
 sortir('PASS', 0);

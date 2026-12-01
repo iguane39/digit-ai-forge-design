@@ -1095,6 +1095,28 @@ const CAS = [
     rouge: [fx('document-imprime/cartes-pointillees-rouge.pdf')],
   },
   {
+    // TF-2979 (décision R-58 du 01/12/2026) — UN PDF DE PRÉSENTATION N'EST PAS UNE PAGE IMPRIMÉE : DP4. Le PDF exporté d'un deck PowerPoint
+    // rendait 3 écarts de colonnes (24,7 à 56,4 mm) sur les encadrés d'un schéma de flux, alors que le même oracle sur le PPTX rendait PASS.
+    // La verte est une diapositive de 3 colonnes d'encadrés de hauteurs différentes, aux métadonnées d'un export PowerPoint : DP4 n'est pas
+    // jouée et la sortie le dit. La rouge est la MÊME page sans ces métadonnées : un PDF quelconque, DP4 la refuse (3 écarts).
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP4'],
+    verte: [fx('document-imprime/deck-colonnes-verte.pdf')],
+    rouge: [fx('document-imprime/deck-colonnes-rouge.pdf')],
+  },
+  {
+    // TF-2982 (décision R-58 du 01/12/2026) — UN PDF DE PRÉSENTATION N'EST PAS UNE PAGE IMPRIMÉE : DP5. Le vide sous le dernier bloc d'une
+    // diapositive était mesuré contre la diapositive la plus pleine (15 écarts, dont 3 intercalaires). La verte est un deck de 3
+    // diapositives dont un intercalaire, aux métadonnées d'un export PowerPoint : DP5 n'est pas jouée. La rouge est la même sans elles :
+    // la page 2 s'arrête 50,2 mm plus haut que la plus pleine, DP5 la refuse.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP5'],
+    verte: [fx('document-imprime/deck-intercalaire-verte.pdf')],
+    rouge: [fx('document-imprime/deck-intercalaire-rouge.pdf')],
+  },
+  {
     // TF-2405 (D-203 (a), 10/11/2026) — LE CLIP DE PRÉSENTATION, JUGÉ COMME UN LIVRABLE. Le pipeline versé dans le skill
     // clip-de-presentation a rendu 28 clips avec, pour seuls contrôles, ffprobe lancé à la main et la lecture des planches ;
     // ses 6 défauts connus et ses étiquettes de 17 à 19 px ont été trouvés par les agents, pas par un oracle. La verte est un
@@ -4793,6 +4815,50 @@ if (!OUTILLAGE_DOCUMENT.ok) {
     ligne(pointilleeR.code === 1 && de(pointilleeR.json, 'DP2').length === 1 && de(pointilleeR.json, 'DP1').length === 0
       && /1\.67:1.*#8FD0C7 sur #EFFDFB/.test(de(pointilleeR.json, 'DP2')[0].msg) && !/sur #0C7369/.test(de(pointilleeR.json, 'DP2')[0].msg),
       `DP2 sens rouge (TF-2978) · le même texte éclairci à #8FD0C7 reste refusé, à 1,67:1 sur l'aplat de la carte et non sur sa bordure : l'écart des tirets ne masque pas un vrai défaut (obtenu ${pointilleeR.json.verdict}, ${de(pointilleeR.json, 'DP2').map(f => f.msg.slice(0, 70)).join(' | ') || 'aucun DP2'})`);
+
+    // TF-2979 et TF-2982 (décision R-58 du 01/12/2026) — DP4 et DP5 sont des règles de PAGE : un PDF exporté d'une présentation ne les joue pas,
+    // et le DIT (non_juge, plage de la ligne de synthèse), jamais un PASS silencieux. Détection : le créateur et le producteur du PDF.
+    const dispensees = (nom) => {
+      const r = jouerDP('document-imprime/' + nom);
+      const pasJouees = r.json.non_juge.filter(n => /^DP4–DP5 non jouées : ce PDF est issu d'une présentation/.test(n));
+      return { ...r, pasJouees };
+    };
+    const dc = dispensees('deck-colonnes-verte.pdf');
+    ligne(dc.code === 0 && dc.json.verdict === 'PASS' && de(dc.json, 'DP4').length === 0 && dc.pasJouees.length === 1,
+      `DP4 sens vert (TF-2979) · une diapositive de 3 colonnes d'encadrés de hauteurs différentes, PDF exporté de PowerPoint : PASS exit 0, DP4 dite non jouée (obtenu ${dc.json.verdict}, exit ${dc.code}, DP4 ×${de(dc.json, 'DP4').length}, non jouée ×${dc.pasJouees.length})`);
+    ligne(dc.json.findings.length === 1 && dc.json.findings[0].msg === 'DP1–DP3 sans écart' && /Microsoft® PowerPoint®/.test(dc.pasJouees[0] || ''),
+      `DP4 · la ligne de synthèse ne cite que les règles jouées (« DP1–DP3 sans écart », jamais « DP1–DP5 ») et le motif nomme le créateur du PDF (obtenu « ${dc.json.findings[0]?.msg} »)`);
+    const dcR = jouerDP('document-imprime/deck-colonnes-rouge.pdf');
+    ligne(dcR.code === 1 && de(dcR.json, 'DP4').length === 3 && !dcR.json.non_juge.some(n => /non jouées : ce PDF est issu d'une présentation/.test(n)),
+      `DP4 sens rouge (TF-2979) · la même page sans les métadonnées de PowerPoint est jugée comme une page : DP4 ×3, FAIL exit 1, aucune dispense (obtenu DP4 ×${de(dcR.json, 'DP4').length}, exit ${dcR.code})`);
+    const di = dispensees('deck-intercalaire-verte.pdf');
+    ligne(di.code === 0 && di.json.verdict === 'PASS' && de(di.json, 'DP5').length === 0 && di.pasJouees.length === 1 && di.json.findings[0]?.msg === 'DP1–DP3 sans écart',
+      `DP5 sens vert (TF-2982) · un deck de 3 diapositives dont un intercalaire, PDF exporté de PowerPoint : PASS exit 0, DP5 dite non jouée (obtenu ${di.json.verdict}, exit ${di.code}, DP5 ×${de(di.json, 'DP5').length}, non jouée ×${di.pasJouees.length})`);
+    const diR = jouerDP('document-imprime/deck-intercalaire-rouge.pdf');
+    ligne(diR.code === 1 && de(diR.json, 'DP5').length === 1 && /50\.2 mm de vide/.test(de(diR.json, 'DP5')[0].msg) && de(diR.json, 'DP5')[0].where === 'page 2',
+      `DP5 sens rouge (TF-2982) · le même deck sans les métadonnées de PowerPoint : l'intercalaire (page 2) est refusé à 50,2 mm de vide, FAIL exit 1 (obtenu DP5 ×${de(diR.json, 'DP5').length}, exit ${diR.code})`);
+    // La détection lit le créateur ET le producteur : LibreOffice Impress se reconnaît, Word et une page quelconque non.
+    const rebaptise = (source, createur, producteur, nom) => {
+      const dest = path.join(dossierDP, nom);
+      const s = spawnSync(OUTILLAGE_DOCUMENT.python, ['-c', 'import sys, pymupdf\nd = pymupdf.open(sys.argv[1])\nd.set_metadata({"creator": sys.argv[3], "producer": sys.argv[4]})\nd.save(sys.argv[2])', fx('document-imprime/' + source), dest, createur, producteur], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+      return s.status === 0 ? dest : null;
+    };
+    const impress = rebaptise('deck-colonnes-rouge.pdf', 'Impress', 'LibreOffice 7.6', 'impress.pdf');
+    const word = rebaptise('deck-colonnes-rouge.pdf', 'Microsoft® Word pour Microsoft 365', 'Microsoft® Word pour Microsoft 365', 'word.pdf');
+    if (!impress || !word) {
+      console.log('  SKIP  métadonnées d\'un PDF non réécrites sur ce poste : la détection par créateur et producteur n\'est pas rejouée sur Impress et Word');
+    } else {
+      const ri = jouerDP(impress);
+      ligne(ri.code === 0 && de(ri.json, 'DP4').length === 0 && ri.json.non_juge.some(n => /^DP4–DP5 non jouées : ce PDF est issu d'une présentation \(créateur « Impress »/.test(n)),
+        `DP4 · un PDF de créateur « Impress » (LibreOffice) est reconnu comme une présentation : DP4 non jouée, PASS (obtenu ${ri.json.verdict}, DP4 ×${de(ri.json, 'DP4').length})`);
+      const rw = jouerDP(word);
+      ligne(rw.code === 1 && de(rw.json, 'DP4').length === 3,
+        `DP4 · un PDF de créateur « Word » n'est pas une présentation : jugé comme une page, DP4 ×3 (obtenu DP4 ×${de(rw.json, 'DP4').length}, exit ${rw.code})`);
+    }
+    // Le point d'entrée unique transmet la dispense : le non_juge de l'oracle remonte à l'agrégat.
+    const viaDeck = JSON.parse(spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), fx('document-imprime/deck-colonnes-verte.pdf'), '--json-only'], { encoding: 'utf8' }).stdout.trim());
+    ligne(viaDeck.verdict === 'PASS' && viaDeck.oracles[0].oracle === 'oracle-document-imprime' && viaDeck.oracles[0].non_juge.some(n => /^DP4–DP5 non jouées : ce PDF est issu d'une présentation/.test(n)),
+      `lanceur · un PDF de présentation passé au point d'entrée unique : PASS, et le non_juge de l'oracle dit DP4–DP5 non jouées (obtenu ${viaDeck.verdict})`);
 
     // Le point d'entrée unique route un PPTX ou un PDF vers sa variante, et dit les juges HTML SANS OBJET (il rendait PASS sur du bruit)
     const lancerUnique = (cible, ...plus) => JSON.parse(spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), cible, ...plus, '--json-only'], { encoding: 'utf8' }).stdout.trim());
