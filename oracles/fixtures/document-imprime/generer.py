@@ -260,11 +260,38 @@ def colonnes_tableau():
     pdf('colonnes-tableau-rouge.pdf', dessiner)
 
 
+def cartes_pointillees(rouge):
+    """TF-2978 (décision R-58 du 01/12/2026) : des cartes à fond clair (#EFFDFB), bord de 2 px en tirets (`dashed`) foncé (#0C7369) et
+    texte de la couleur du bord, IMPRIMÉES PAR CHROMIUM (lib/imprimer_page.py) : c'est Chromium qui dessine une bordure en tirets comme des
+    centaines de petits polygones REMPLIS réunis en un tracé par côté, et la boîte de ce tracé est, sur une carte à coins arrondis, celle de
+    la carte entière (4 tracés de 622 segments). Deux cartes : l'une à coins arrondis (le tracé couvre toute la carte : DP2 lisait le texte
+    sur sa propre couleur, 1,00:1), l'autre à coins droits (les côtés étroits de 1,5 pt : DP1 les lisait comme des bandeaux latéraux).
+    Verte : texte #0C7369 sur #EFFDFB (5,5:1), PASS attendu. Rouge : la même page, le texte éclairci à #8FD0C7 (1,7:1 sur #EFFDFB) :
+    DP2 reste refusé, sur l'aplat de la carte et non sur sa bordure."""
+    import subprocess
+    import sys
+    import tempfile
+    couleur_texte = '#8FD0C7' if rouge else '#0C7369'
+    html = ('<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Cartes pointillées</title><style>'
+            '@page{size:A4;margin:12mm}body{font-family:sans-serif;margin:0;color:#111827}h1{font-size:20pt}'
+            '.carte{background:#EFFDFB;border:2px dashed #0C7369;color:%s;padding:6mm;margin-bottom:6mm;font-size:14pt}'
+            '.arrondie{border-radius:8px}</style></head><body><h1>Dossier</h1>'
+            '<div class="carte arrondie">Trois chantiers livrés, deux en cours.</div>'
+            '<div class="carte">Prochaine étape : la recette.</div></body></html>') % couleur_texte
+    with tempfile.TemporaryDirectory() as dossier:
+        page = os.path.join(dossier, 'cartes.html')
+        with open(page, 'w', encoding='utf-8') as f:
+            f.write(html)
+        sortie = os.path.join(ICI, 'cartes-pointillees-rouge.pdf' if rouge else 'cartes-pointillees-verte.pdf')
+        subprocess.run([sys.executable, os.path.join(ICI, '..', '..', 'lib', 'imprimer_page.py'), page, sortie], check=True)
+
+
 if __name__ == '__main__':
     for r in (False, True):
         deck(r)
         livret(r)
         colonnes(r)
+        cartes_pointillees(r)
     filet()
     programme()
     colonnes_tableau()

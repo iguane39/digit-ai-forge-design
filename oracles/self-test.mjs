@@ -1084,6 +1084,17 @@ const CAS = [
     rouge: [fx('document-imprime/colonnes-texte-rouge.pdf')],
   },
   {
+    // TF-2978 (décision R-58 du 01/12/2026) — UNE BORDURE EN TIRETS N'EST PAS UN APLAT. Sur une carte à fond #EFFDFB, bord de 2 px en tirets #0C7369
+    // et texte #0C7369, Chromium dessine la bordure en centaines de polygones remplis (4 tracés de 622 segments sur le rectangle de la carte) :
+    // DP2 lisait le texte sur #0C7369 (1,00:1). La verte porte deux cartes (coins arrondis, coins droits) et PASSE ; la rouge éclaircit le
+    // texte à #8FD0C7 (1,67:1 sur l'aplat de la carte) et reste refusée en DP2, pour le contraste réel et non pour la bordure.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP2'],
+    verte: [fx('document-imprime/cartes-pointillees-verte.pdf')],
+    rouge: [fx('document-imprime/cartes-pointillees-rouge.pdf')],
+  },
+  {
     // TF-2405 (D-203 (a), 10/11/2026) — LE CLIP DE PRÉSENTATION, JUGÉ COMME UN LIVRABLE. Le pipeline versé dans le skill
     // clip-de-presentation a rendu 28 clips avec, pour seuls contrôles, ffprobe lancé à la main et la lecture des planches ;
     // ses 6 défauts connus et ses étiquettes de 17 à 19 px ont été trouvés par les agents, pas par un oracle. La verte est un
@@ -4769,6 +4780,19 @@ if (!OUTILLAGE_DOCUMENT.ok) {
       'DP4 · le non_juge dit qu\'un bloc qui traverse la gouttière compte comme une ligne de tableau, et la limite qui en découle');
     ligne(de(jouerDP('document-imprime/colonnes-texte-rouge.pdf').json, 'DP4').length === 1 && de(jouerDP('document-imprime/colonnes-tableau-rouge.pdf').json, 'DP4').length === 1,
       'DP4 sens rouge (TF-2892, 3e passe) · les vrais positifs en texte et en cartes+tableau restent refusés : aucun de leurs blocs ne traverse la gouttière');
+
+    // TF-2978 (décision R-58 du 01/12/2026) — une bordure en tirets est un contour, pas un aplat. Chromium la dessine en centaines de
+    // petits polygones remplis, réunis en un tracé par côté dont la boîte, sur une carte à coins arrondis, est celle de la carte : DP2 lisait
+    // le texte #0C7369 sur sa propre bordure #0C7369 (1,00:1), et DP1 lisait les côtés étroits d'une carte à coins droits comme des bandeaux.
+    const pointillee = jouerDP('document-imprime/cartes-pointillees-verte.pdf');
+    ligne(pointillee.code === 0 && pointillee.json.verdict === 'PASS' && de(pointillee.json, 'DP2').length === 0 && de(pointillee.json, 'DP1').length === 0,
+      `DP2 sens vert (TF-2978) · cartes à fond #EFFDFB, bord de 2 px en tirets #0C7369, texte #0C7369 (5,5:1), l'une à coins arrondis et l'autre à coins droits : PASS exit 0, ni DP2 (le code d'avant : 1,00:1) ni DP1 (obtenu ${pointillee.json.verdict}, exit ${pointillee.code}, ${pointillee.json.findings.filter(f => f.sev !== 'info').map(f => f.regle).join(' ') || 'aucun écart'})`);
+    ligne(pointillee.json.non_juge.some(n => /^\d+ tracé\(s\) rempli\(s\) fait\(s\) d'au moins 4 sous-tracés disjoints \(bordure en tirets ou en points\) écarté\(s\)/.test(n)),
+      'DP2 · le non_juge dit combien de tracés en tirets ont été écartés de la lecture des aplats, jamais en silence');
+    const pointilleeR = jouerDP('document-imprime/cartes-pointillees-rouge.pdf');
+    ligne(pointilleeR.code === 1 && de(pointilleeR.json, 'DP2').length === 1 && de(pointilleeR.json, 'DP1').length === 0
+      && /1\.67:1.*#8FD0C7 sur #EFFDFB/.test(de(pointilleeR.json, 'DP2')[0].msg) && !/sur #0C7369/.test(de(pointilleeR.json, 'DP2')[0].msg),
+      `DP2 sens rouge (TF-2978) · le même texte éclairci à #8FD0C7 reste refusé, à 1,67:1 sur l'aplat de la carte et non sur sa bordure : l'écart des tirets ne masque pas un vrai défaut (obtenu ${pointilleeR.json.verdict}, ${de(pointilleeR.json, 'DP2').map(f => f.msg.slice(0, 70)).join(' | ') || 'aucun DP2'})`);
 
     // Le point d'entrée unique route un PPTX ou un PDF vers sa variante, et dit les juges HTML SANS OBJET (il rendait PASS sur du bruit)
     const lancerUnique = (cible, ...plus) => JSON.parse(spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), cible, ...plus, '--json-only'], { encoding: 'utf8' }).stdout.trim());

@@ -24,6 +24,26 @@ import sys
 
 NON_JUGE = []
 MARGE = 400.0  # points ajoutés autour d'une page PDF, en mémoire, pour lire ce qui en sort
+SOUS_TRACES_CONTOUR = 4  # TF-2978 : un tracé rempli fait d'au moins 4 sous-tracés disjoints est un contour (tirets, pointillé), pas un aplat
+
+
+def est_contour_de_segments(dessin):
+    """TF-2978 — vrai d'un tracé rempli qui est un CONTOUR fait de segments, pas un aplat. Chromium dessine une bordure `dashed` ou
+    `dotted` comme des centaines de petits polygones remplis d'une même couleur, réunis en un seul tracé dont la boîte englobante est
+    celle de la carte entière (bordure à coins arrondis : 4 tracés de 622 segments sur le rectangle de la carte). Lue comme un aplat,
+    cette boîte « porte » le texte de la carte, qui se trouvait alors posé sur sa propre couleur de bordure (1,00:1). Un aplat est un
+    tracé d'un seul tenant (un rectangle, un polygone, un rectangle arrondi) ; un tracé de 4 sous-tracés disjoints ou plus, sans
+    rectangle plein, ne couvre pas la boîte qu'il englobe."""
+    items = dessin.get('items') or []
+    if any(it[0] in ('re', 'qu') for it in items):
+        return False
+    sous_traces, fin = 0, None
+    for it in items:
+        debut = it[1]
+        if fin is None or abs(debut.x - fin.x) > 1e-3 or abs(debut.y - fin.y) > 1e-3:
+            sous_traces += 1
+        fin = it[-1]
+    return sous_traces >= SOUS_TRACES_CONTOUR
 
 
 def hexa(r, g, b):
@@ -43,6 +63,7 @@ def lire_pdf(chemin):
     doc = pymupdf.open(chemin)
     pages = []
     ordre_pdf = False
+    contours_ecartes = 0
     tableaux_indisponibles = []
     for n, page in enumerate(doc, 1):
         r = page.rect
@@ -50,6 +71,9 @@ def lire_pdf(chemin):
         for d in page.get_drawings():
             fill = d.get('fill')
             if fill is None:
+                continue
+            if est_contour_de_segments(d):
+                contours_ecartes += 1
                 continue
             rc = d['rect']
             op = d.get('fill_opacity')
@@ -92,6 +116,8 @@ def lire_pdf(chemin):
         pages.append({'n': n, 'largeur': r.width, 'hauteur': r.height, 'fond': '#FFFFFF', 'elements': elements, 'tableaux': tableaux})
         ordre_pdf = True
     NON_JUGE.extend(tableaux_indisponibles)
+    if contours_ecartes:
+        NON_JUGE.append("%d tracé(s) rempli(s) fait(s) d'au moins %d sous-tracés disjoints (bordure en tirets ou en points) écarté(s) de la lecture des aplats : un contour n'est ni le fond d'un texte ni un bandeau (TF-2978)" % (contours_ecartes, SOUS_TRACES_CONTOUR))
     if ordre_pdf:
         NON_JUGE.append("l'ordre de peinture entre un texte et un aplat n'est pas lu dans un PDF : le texte est supposé au-dessus des aplats qui le contiennent")
         NON_JUGE.append("le fond d'une page PDF est supposé blanc (le papier) ; un aplat de page entière dessiné par le document est lu comme n'importe quel aplat")
