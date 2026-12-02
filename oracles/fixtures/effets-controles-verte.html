@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fixture verte — oracle-effets-controles</title>
+<!-- provenance : TF-3017 (retour de Produit-82 du 02/12/2026). La même page de gestion des identités que la fixture rouge, SANS le bouton
+     « Accorder Opérateur » : le rôle ne se change que par le sélecteur. Le lien « Détail » et le bouton « Révoquer » restent, chacun avec son
+     effet propre. Attendu : PASS, exit 0, EC1 et EC2 sans écart, 2 lignes comparées. -->
+<style>
+  body { margin: 0; padding: 24px; background: #F3F4F6; color: #111827; font-family: sans-serif; }
+  table { border-collapse: collapse; background: #FFFFFF; width: 100%; max-width: 1100px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #E5E7EB; vertical-align: middle; }
+  form { display: inline-block; margin: 0 6px 0 0; }
+  button, select { font: inherit; padding: 6px 10px; }
+  a { color: #1D4ED8; margin-right: 8px; }
+</style>
+</head>
+<body>
+<h1>Identités</h1>
+<table>
+  <thead><tr><th>Identité</th><th>Rôle</th><th>Actions</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Alice Martin</td>
+      <td>
+        <form method="post" action="/identites/role">
+          <input type="hidden" name="csrf_token" value="tok-a1">
+          <input type="hidden" name="id" value="1">
+          <label>Rôle
+            <select name="role">
+              <option value="lecteur" selected>Lecteur</option>
+              <option value="operateur">Opérateur</option>
+              <option value="admin">Administrateur</option>
+            </select>
+          </label>
+          <button type="submit">Appliquer</button>
+        </form>
+      </td>
+      <td>
+        <a href="/identites/1">Détail</a>
+        <form method="post" action="/identites/1/revoquer">
+          <input type="hidden" name="csrf_token" value="tok-a3">
+          <button type="submit">Révoquer</button>
+        </form>
+      </td>
+    </tr>
+    <tr>
+      <td>Bruno Lefèvre</td>
+      <td>
+        <form method="post" action="/identites/role">
+          <input type="hidden" name="csrf_token" value="tok-b1">
+          <input type="hidden" name="id" value="2">
+          <label>Rôle
+            <select name="role">
+              <option value="lecteur">Lecteur</option>
+              <option value="operateur" selected>Opérateur</option>
+              <option value="admin">Administrateur</option>
+            </select>
+          </label>
+          <button type="submit">Appliquer</button>
+        </form>
+      </td>
+      <td>
+        <a href="/identites/2">Détail</a>
+        <form method="post" action="/identites/2/revoquer">
+          <input type="hidden" name="csrf_token" value="tok-b3">
+          <button type="submit">Révoquer</button>
+        </form>
+      </td>
+    </tr>
+  </tbody>
+</table>
+</body>
+</html>

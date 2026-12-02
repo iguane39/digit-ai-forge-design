@@ -91,6 +91,12 @@
 // sombre. Il se joue sur la page rendue par --rendu et sur chaque --instance ; sans l'un ni l'autre, il est dit SANS OBJET à voix haute, comme
 // une page sans série déclarée ni reconnue (data-serie, jeton --series-*, <svg> de graphique). `--oracle contraste-series` le joue seul.
 //
+// TF-3017 — oracle-effets-controles (EC1, EC2) : pour chaque ligne de table ou carte de la page rendue ou de l'instance servie, l'effet de chaque
+// contrôle (méthode, adresse, champs cachés, valeur choisie d'un sélecteur ; adresse d'un lien ; attribut déclaratif d'un bouton à script) ; deux
+// contrôles d'une même ligne qui mènent au même effet sur le même objet sont signalés (EC1 écriture, bloquant ; EC2 navigation, avertissement).
+// Il se joue sur la page rendue par --rendu et sur chaque --instance ; sans l'un ni l'autre, ou sans ligne ni carte à deux contrôles, il est dit
+// SANS OBJET à voix haute. `--oracle effets-controles` le joue seul.
+//
 // TF-2957 — chaque enfant du lanceur (oracles, render_page.py, oracle-a11y.py) est BORNÉ (lib/lancer-borne.mjs) : 240 s sans verdict complet
 // (FORGE_DESIGN_DELAI_S) rendent SKIP motivé, et un enfant dont le verdict est écrit en entier mais qui ne rend pas la main sous 10 s
 // (FORGE_DESIGN_GRACE_S) est arrêté AVEC ses navigateurs, son verdict lu tel qu'écrit et l'arrêt dit au non_juge. Jamais un PASS par défaut.
@@ -770,7 +776,7 @@ function passeFichier(fichier, { muet = false } = {}) {
   if (seul) {
     // TF-2043 : l'oracle de valeur affichée se joue HORS de cette passe (voir plus bas) — sur la copie
     // sans socle, dans le dossier temporaire, il ne retrouverait pas la déclaration voisine de la page.
-    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series') return [];
+    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series' || seul === 'effets-controles') return [];
     const script = `oracle-${seul}.mjs`;
     const avecTokens = ['oracle-tokens.mjs', 'oracle-declencheurs.mjs', 'oracle-surcouche.mjs', 'oracle-perceptibilite.mjs'].includes(script);
     return [lancer(script, avecTokens && opt('--tokens') ? [fichier, '--tokens', opt('--tokens')] : [fichier])];
@@ -1108,6 +1114,33 @@ if (!seul || seul === 'contraste-series') {
   } else {
     sansObjet.push('oracle-contraste-series : SANS OBJET — ni --rendu ni --instance : la couleur d\'une série se mesure sur la page rendue (couleur calculée contre son fond effectif, thèmes clair et sombre), '
       + 'jamais sur le fichier ; un graphique dont la page ne fait pas rendre ses séries n\'a pas été mesuré (ajouter --rendu ou --instance <url>)');
+  }
+}
+
+// ── TF-3017 · deux contrôles d'une même ligne ou carte ne mènent pas au même effet ──
+// Le 02/12/2026, un sélecteur de rôle a été ajouté sur chaque ligne d'une page de gestion des identités, alors que le bouton « Accorder Opérateur »
+// de la même ligne changeait déjà le rôle : 3 parcours e2e, 2 tests ciblés et la critique d'implémentation étaient au vert, le porteur l'a vu à la
+// première capture. C15 juge qu'un même libellé mène à la même cible ; la réciproque (une même cible atteinte par deux contrôles) n'était jugée nulle
+// part. L'effet se LIT AU RENDU (formulaires, valeur choisie d'un sélecteur, liens, attributs déclaratifs) : sur la page rendue par --rendu, sur chaque
+// --instance servie, ou seul (--oracle effets-controles). Hors de la passe du socle, comme l'exploitabilité : un navigateur, pas un fichier. Sans rendu
+// ni instance, il n'est ni lancé ni en échec : il est dit SANS OBJET à voix haute. Une page sans ligne ni carte à deux contrôles est dite SANS OBJET aussi.
+if (!seul || seul === 'effets-controles') {
+  const cibleEffets = instances.length ? instances : (rendu || seul ? [fichierJuge] : []);
+  if (cibleEffets.length) {
+    const r = lancer('oracle-effets-controles.mjs', [...cibleEffets,
+      ...(etatConnexion && instances.length ? ['--etat-connexion', etatConnexion] : []), ...(certificatLocal ? ['--accepter-certificat-local'] : []),
+      ...(instances.length ? optStatut : [])]);
+    const sansLigne = (r.non_juge || []).find(n => /^aucune ligne ni carte à juger/.test(n));
+    if (r.verdict === 'SKIP' && !r.raison && sansLigne) {
+      if (!seul) sansObjet.push(`oracle-effets-controles : SANS OBJET — ${sansLigne}`);
+      else resultats.push(citerLaCible({ ...r, raison: sansLigne }));
+    } else {
+      if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.non_juge || []).slice(-1)[0] || 'non jugé';
+      resultats.push(citerLaCible(r));
+    }
+  } else {
+    sansObjet.push('oracle-effets-controles : SANS OBJET — ni --rendu ni --instance : l\'effet des contrôles d\'une ligne ou d\'une carte se lit sur la page rendue (formulaires, valeur choisie d\'un sélecteur, liens, attributs déclaratifs), '
+      + 'jamais sur le fichier ; deux contrôles d\'une même ligne qui mènent au même effet n\'ont pas été cherchés (ajouter --rendu ou --instance <url>)');
   }
 }
 

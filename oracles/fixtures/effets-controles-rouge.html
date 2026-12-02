@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fixture rouge — oracle-effets-controles</title>
+<!-- provenance : TF-3017 (retour de Produit-82 du 02/12/2026). Une page de gestion des identités : chaque ligne porte un sélecteur de rôle
+     (Lecteur, Opérateur, Administrateur) ET le bouton « Accorder Opérateur ». Le sélecteur, réglé sur « Opérateur », poste vers la même action
+     (/identites/role), avec le même identifiant, que le bouton : deux contrôles, un seul effet. Les jetons anti-falsification diffèrent d'un
+     formulaire à l'autre (ils ne comptent pas dans l'effet). Le lien « Détail » et le bouton « Révoquer » mènent ailleurs et ne sont pas en cause.
+     Attendu : FAIL, exit 1 — EC1, sur les 2 lignes, en un seul constat. -->
+<style>
+  body { margin: 0; padding: 24px; background: #F3F4F6; color: #111827; font-family: sans-serif; }
+  table { border-collapse: collapse; background: #FFFFFF; width: 100%; max-width: 1100px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #E5E7EB; vertical-align: middle; }
+  form { display: inline-block; margin: 0 6px 0 0; }
+  button, select { font: inherit; padding: 6px 10px; }
+  a { color: #1D4ED8; margin-right: 8px; }
+</style>
+</head>
+<body>
+<h1>Identités</h1>
+<table>
+  <thead><tr><th>Identité</th><th>Rôle</th><th>Actions</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Alice Martin</td>
+      <td>
+        <form method="post" action="/identites/role">
+          <input type="hidden" name="csrf_token" value="tok-a1">
+          <input type="hidden" name="id" value="1">
+          <label>Rôle
+            <select name="role">
+              <option value="lecteur" selected>Lecteur</option>
+              <option value="operateur">Opérateur</option>
+              <option value="admin">Administrateur</option>
+            </select>
+          </label>
+          <button type="submit">Appliquer</button>
+        </form>
+      </td>
+      <td>
+        <form method="post" action="/identites/role">
+          <input type="hidden" name="csrf_token" value="tok-a2">
+          <input type="hidden" name="id" value="1">
+          <input type="hidden" name="role" value="operateur">
+          <button type="submit">Accorder Opérateur</button>
+        </form>
+        <a href="/identites/1">Détail</a>
+        <form method="post" action="/identites/1/revoquer">
+          <input type="hidden" name="csrf_token" value="tok-a3">
+          <button type="submit">Révoquer</button>
+        </form>
+      </td>
+    </tr>
+    <tr>
+      <td>Bruno Lefèvre</td>
+      <td>
+        <form method="post" action="/identites/role">
+          <input type="hidden" name="csrf_token" value="tok-b1">
+          <input type="hidden" name="id" value="2">
+          <label>Rôle
+            <select name="role">
+              <option value="lecteur">Lecteur</option>
+              <option value="operateur" selected>Opérateur</option>
+              <option value="admin">Administrateur</option>
+            </select>
+          </label>
+          <button type="submit">Appliquer</button>
+        </form>
+      </td>
+      <td>
+        <form method="post" action="/identites/role">
+          <input type="hidden" name="csrf_token" value="tok-b2">
+          <input type="hidden" name="id" value="2">
+          <input type="hidden" name="role" value="operateur">
+          <button type="submit">Accorder Opérateur</button>
+        </form>
+        <a href="/identites/2">Détail</a>
+        <form method="post" action="/identites/2/revoquer">
+          <input type="hidden" name="csrf_token" value="tok-b3">
+          <button type="submit">Révoquer</button>
+        </form>
+      </td>
+    </tr>
+  </tbody>
+</table>
+</body>
+</html>

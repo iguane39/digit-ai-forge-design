@@ -1181,6 +1181,19 @@ const CAS = [
     verte: [fx('contraste-series-verte.html')],
     rouge: [fx('contraste-series-rouge.html')],
   },
+  {
+    // TF-3017 (02/12/2026, retour de Produit-82) — DEUX CONTRÔLES D'UNE MÊME LIGNE NE MÈNENT PAS AU MÊME EFFET. Une correction a ajouté un sélecteur
+    // de rôle sur chaque ligne d'une page de gestion des identités, alors que le bouton « Accorder Opérateur » de la même ligne changeait déjà le
+    // rôle ; 3 parcours e2e, 2 tests ciblés et la critique d'implémentation étaient au vert, le porteur l'a vu à la première capture. C15 juge qu'un
+    // même libellé mène à la même cible ; la réciproque n'était jugée nulle part. Les deux fixtures sont la même page : la rouge porte, sur chaque
+    // ligne, le sélecteur de rôle (dont l'option « Opérateur » poste vers /identites/role avec le même identifiant) ET le bouton « Accorder Opérateur » ;
+    // la verte n'a que le sélecteur. Le lien « Détail » et le bouton « Révoquer » de chaque ligne mènent ailleurs et ne sont pas en cause.
+    rendu: true,
+    oracle: 'oracle-effets-controles.mjs',
+    regles: ['EC1'],
+    verte: [fx('effets-controles-verte.html')],
+    rouge: [fx('effets-controles-rouge.html')],
+  },
 ];
 
 const OUTILLAGE_RENDU = detecterOutillageRendu();
@@ -5394,6 +5407,158 @@ if (!OUTILLAGE_DOCUMENT.ok) {
       }
     } finally {
       fs.rmSync(dossierCS, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }
+}
+
+// TF-3017 (02/12/2026, retour de Produit-82) — oracle-effets-controles AU DÉTAIL, puis dans la critique (run-oracles-design). Les pages d'essai sont
+// écrites dans un dossier jetable : chacune porte UN cas (même libellé, lien et lien, bouton à script, contrôle caché, menu replié, méthode forcée,
+// formulaire GET, lignes bâties par script, carte, absence de ligne). L'agrégat est joué avec un faux render_page.py dans un faux dossier personnel,
+// comme pour oracle-contraste-series : ce qui est jugé ici est l'entrée de l'oracle dans le point d'entrée unique.
+{
+  console.log('\noracle-effets-controles (TF-3017) — deux contrôles d\'une ligne, un seul effet : aux deux sens, puis dans la critique');
+  if (!OUTILLAGE_RENDU.ok) {
+    console.log(`  SKIP  outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+    sautes.push('oracle-effets-controles (détail)');
+  } else {
+    const dossierEC = fs.mkdtempSync(path.join(os.tmpdir(), 'effets-controles-'));
+    try {
+      const lancerEC = (page, ...plus) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'oracle-effets-controles.mjs'), page, ...plus, '--json-only'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+        let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+        const durs = (json?.findings || []).filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
+        const ec1 = (json?.findings || []).filter(f => f.regle === 'EC1'), ec2 = (json?.findings || []).filter(f => f.regle === 'EC2');
+        return { code: r.status, json, durs, ec1, ec2 };
+      };
+      // une page d'essai : un tableau dont chaque ligne est donnée en HTML brut (cellules), sous un en-tête
+      const page = (nom, corps, { avant = '', apres = '' } = {}) => {
+        const f = path.join(dossierEC, nom);
+        fs.writeFileSync(f, `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${nom}</title><style>body{font-family:sans-serif}td,th{padding:6px}form{display:inline-block;margin:0}</style></head><body>${avant}${corps}${apres}</body></html>`, 'utf8');
+        return f;
+      };
+      const tableau = lignes => `<table><thead><tr><th>Nom</th><th>Actions</th></tr></thead><tbody>${lignes.map(l => `<tr><td>${l[0]}</td><td>${l[1]}</td></tr>`).join('')}</tbody></table>`;
+      const envoi = (action, champs, libelle, extra = '') => `<form method="post" action="${action}">${Object.entries(champs).map(([n, v]) => `<input type="hidden" name="${n}" value="${v}">`).join('')}<button type="submit"${extra}>${libelle}</button></form>`;
+
+      // ── Les deux sens, sur les fixtures de la table CAS ──
+      const vert = lancerEC(fx('effets-controles-verte.html'));
+      ligne(vert.code === 0 && vert.json?.verdict === 'PASS' && vert.durs.length === 0 && vert.json?.findings?.[0]?.msg === 'EC1–EC2 sans écart'
+        && vert.json.non_juge.some(n => /^mesuré : 6 contrôle\(s\) sur 2 ligne\(s\) ou carte\(s\), dont 2 à deux contrôles ou plus comparée\(s\)/.test(n)),
+        `sens vert · la ligne sans le bouton « Accorder Opérateur » : PASS exit 0, « EC1–EC2 sans écart », le non_juge dit ce qui a été comparé (6 contrôles, 2 lignes) (obtenu ${vert.json?.verdict}, exit ${vert.code})`);
+      const rouge = lancerEC(fx('effets-controles-rouge.html'));
+      const e = rouge.ec1[0];
+      ligne(rouge.code === 1 && rouge.json?.verdict === 'FAIL' && rouge.ec1.length === 1 && rouge.ec2.length === 0 && e?.sev === 'bloquant' && e?.nb_lignes === 2,
+        `sens rouge · le sélecteur de rôle ET le bouton « Accorder Opérateur » sur chaque ligne : FAIL exit 1, UN constat EC1 bloquant qui groupe les 2 lignes (obtenu ${rouge.ec1.length} EC1, ${e?.nb_lignes} ligne(s), exit ${rouge.code})`);
+      ligne(/« Appliquer » \(bouton d'envoi d'un formulaire à choix, le sélecteur « Rôle » sur « Opérateur »\)/.test(e?.msg || '') && /« Accorder Opérateur » \(bouton d'envoi\)/.test(e?.msg || '')
+        && /POST \/identites\/role \(id=1, role=operateur\)/.test(e?.msg || '') && /Alice Martin/.test(e?.msg || ''),
+        'sens rouge · le constat nomme la ligne, les deux contrôles, la valeur du sélecteur qui coïncide (« Opérateur ») et l\'effet (POST /identites/role, id=1, role=operateur)');
+      const reg0 = rouge.json?.registre?.[0];
+      ligne(reg0?.controles?.length === 4 && /^POST \/identites\/role \(id=1, role=lecteur\)$/.test(reg0.controles.find(c => c.libelle === 'Appliquer')?.effet || '')
+        && reg0.controles.find(c => c.libelle === 'Appliquer')?.variantes === 3 && /^GET \/identites\/1$/.test(reg0.controles.find(c => c.libelle === 'Détail')?.effet || ''),
+        'relevé · le registre rend, par ligne, l\'effet de chaque contrôle : la VALEUR CHOISIE du sélecteur (role=lecteur) avec ses 3 variantes, le lien (GET /identites/1), le bouton (POST…/revoquer)');
+      ligne(!(rouge.json?.findings || []).some(f => /tok-/.test(f.msg)), 'sens rouge · les jetons anti-falsification, différents d\'un formulaire à l\'autre, ne comptent pas dans l\'effet (la collision est vue malgré eux)');
+
+      // ── Cas par page d'essai ──
+      const memeLibelle = lancerEC(page('meme-libelle.html', tableau([['A', envoi('/x/supprimer', { id: 1 }, 'Supprimer') + envoi('/x/supprimer', { id: 1 }, 'Supprimer')], ['B', envoi('/x/supprimer', { id: 2 }, 'Supprimer') + '<a href="/x/2">Voir</a>']])));
+      ligne(memeLibelle.code === 0 && memeLibelle.durs.length === 0 && memeLibelle.ec2.length === 0,
+        `même libellé · deux boutons « Supprimer » vers le même effet ne sont pas signalés (« même libellé, même cible » est la règle C15, admise) (obtenu ${memeLibelle.json?.verdict}, ${memeLibelle.ec1.length} EC1)`);
+      const autreObjet = lancerEC(page('autre-objet.html', tableau([['A', `<form method="post" action="/x/role"><input type="hidden" name="id" value="1"><select name="role"><option value="lecteur" selected>Lecteur</option><option value="operateur">Opérateur</option></select><button>Appliquer</button></form>${envoi('/x/role', { id: 2, role: 'operateur' }, 'Accorder Opérateur')}`], ['B', '<a href="/x/b">Voir</a><a href="/x/b/edit">Éditer</a>']])));
+      ligne(autreObjet.code === 0 && autreObjet.ec1.length === 0,
+        `autre objet · le bouton accorde le rôle à l'identité 2 sur la ligne de l'identité 1 : ce n'est pas le même effet, aucun constat (obtenu ${autreObjet.json?.verdict}, ${autreObjet.ec1.length} EC1)`);
+      const radios = lancerEC(page('radios.html', tableau([['A', `<form method="post" action="/x/role"><input type="hidden" name="id" value="1"><label><input type="radio" name="role" value="lecteur" checked>Lecteur</label><label><input type="radio" name="role" value="operateur">Opérateur</label><button>Enregistrer</button></form>${envoi('/x/role', { id: 1, role: 'operateur' }, 'Promouvoir')}`], ['B', '<a href="/x/b">Voir</a>']])));
+      ligne(radios.code === 1 && radios.ec1.length === 1 && /boutons? radio|sélecteur « role » sur « Opérateur »|sélecteur « [^»]+ » sur « Opérateur »/.test(radios.ec1[0]?.msg || ''),
+        `boutons radio · un groupe de boutons radio dont l'option « Opérateur » coïncide avec le bouton « Promouvoir » : FAIL, la valeur choisie est nommée (obtenu ${radios.json?.verdict}, ${radios.ec1.length} EC1)`);
+      const script = lancerEC(page('script.html', tableau([['Ligne A', '<button type="button" data-action="accorder-operateur" data-id="3">Accorder</button><button type="button" data-action="accorder-operateur" data-id="3" aria-label="Promouvoir"><svg width="12" height="12"></svg></button>'], ['Ligne B', '<button type="button" data-action="accorder-operateur" data-id="4">Accorder</button><button type="button" data-action="accorder-operateur" data-id="5">Promouvoir</button>']])));
+      ligne(script.code === 1 && script.ec1.length === 1 && script.ec1[0].nb_lignes === 1 && /« Promouvoir » \(bouton à script\)/.test(script.ec1[0].msg) && /Ligne A — ligne n° 1/.test(script.ec1[0].msg),
+        `bouton à script · deux boutons au même data-action et au même data-id (l'un nommé par aria-label) : FAIL sur la ligne 1 seule ; sur la ligne 2, data-id différents, rien (obtenu ${script.json?.verdict}, ${script.ec1.length} EC1)`);
+      const sansAttribut = lancerEC(page('sans-attribut.html', tableau([['A', '<button type="button" onclick="x()">Accorder</button><button type="button" onclick="x()">Promouvoir</button>'], ['B', '<a href="/x/b">Voir</a><button type="button" onclick="y()">Plus</button>']])));
+      ligne(sansAttribut.code === 2 && sansAttribut.json?.verdict === 'SKIP' && /^aucune ligne ni carte à juger/.test(sansAttribut.json?.non_juge?.[0] || '') && sansAttribut.json.non_juge.some(n => /^3 bouton\(s\) à script sans attribut déclaratif : effet non lisible, non comparé/.test(n)),
+        `bouton sans attribut · un bouton à script qui ne déclare rien n'est ni deviné ni comparé, et le non_juge le compte : SKIP exit 2, jamais un PASS (obtenu ${sansAttribut.json?.verdict}, exit ${sansAttribut.code})`);
+      const cache = lancerEC(page('cache.html', tableau([['A', envoi('/x/role', { id: 1, role: 'operateur' }, 'Accorder Opérateur') + '<span style="display:none">' + envoi('/x/role', { id: 1, role: 'operateur' }, 'Promouvoir') + '</span><a href="/x/1">Voir</a>']])));
+      ligne(cache.code === 0 && cache.ec1.length === 0 && cache.json?.non_juge?.some(n => /^1 contrôle\(s\) non rendu\(s\)/.test(n)),
+        `contrôle caché · un doublon masqué par la mise en page (display: none) n'est pas un contrôle de la ligne, et le non_juge le compte (obtenu ${cache.json?.verdict}, ${cache.ec1.length} EC1)`);
+      const menu = lancerEC(page('menu.html', tableau([['A', envoi('/x/role', { id: 1, role: 'operateur' }, 'Accorder Opérateur') + '<details><summary>Plus</summary>' + envoi('/x/role', { id: 1, role: 'operateur' }, 'Promouvoir') + '</details>']])));
+      ligne(menu.code === 1 && menu.ec1.length === 1 && /« Promouvoir »/.test(menu.ec1[0].msg),
+        `menu de ligne · le même effet porté par un bouton du menu replié (<details> fermé) est un contrôle de la ligne : FAIL (obtenu ${menu.json?.verdict}, ${menu.ec1.length} EC1)`);
+      const methode = lancerEC(page('methode.html', tableau([['A', '<form method="post" action="/x/1"><input type="hidden" name="_method" value="delete"><button>Retirer</button></form><button type="button" hx-delete="/x/1">Supprimer</button>']])));
+      ligne(methode.code === 1 && methode.ec1.length === 1 && /DELETE \/x\/1/.test(methode.ec1[0].msg),
+        `méthode forcée · un formulaire POST dont le champ _method vaut delete et un bouton hx-delete vers la même adresse sont le même effet DELETE : FAIL (obtenu ${methode.json?.verdict}, ${methode.ec1.length} EC1)`);
+      const formGet = lancerEC(page('formulaire-get.html', tableau([['A', '<form method="get" action="/liste"><input type="hidden" name="q" value="a"><button>Filtrer</button></form><a href="/liste?q=a#haut">Voir a</a>'], ['B', '<a href="/b">Voir</a>']])));
+      ligne(formGet.code === 0 && formGet.json?.verdict === 'PASS' && formGet.ec1.length === 0 && formGet.ec2.length === 1 && formGet.ec2[0].sev === 'avertissement',
+        `formulaire GET · un formulaire GET et un lien qui mènent à /liste?q=a (l'ancre est retirée) : EC2 en AVERTISSEMENT, PASS exit 0 — une navigation en double n'est pas un échec (obtenu ${formGet.json?.verdict}, ${formGet.ec2.length} EC2)`);
+      const cartes = lancerEC(page('cartes.html', `<section class="grille"><article class="carte"><h3>Dossier 1</h3><a href="/d/1">Ouvrir</a><a href="/d/1">Voir le détail</a></article><article class="carte"><h3>Dossier 2</h3><a href="/d/2">Ouvrir</a><a href="/d/2">Voir le détail</a></article></section>`));
+      ligne(cartes.code === 0 && cartes.ec2.length === 1 && cartes.ec2[0].nb_lignes === 2 && /carte n° 1/.test(cartes.ec2[0].msg) && cartes.json.mesures.lignes === 2,
+        `carte · une carte répétée (classe carte) est une unité comme une ligne : « Ouvrir » et « Voir le détail » vers le même lien, EC2 sur 2 cartes en un constat (obtenu ${cartes.json?.verdict}, ${cartes.ec2.length} EC2, ${cartes.json?.mesures?.lignes} unités)`);
+      const panneau = lancerEC(page('panneau.html', `<div class="card"><a href="/export">Exporter</a><a href="/export">Télécharger</a>${tableau([['A', '<a href="/a">Voir</a>'], ['B', '<a href="/b">Voir</a>']])}</div>`));
+      ligne(panneau.code === 2 && panneau.json?.verdict === 'SKIP' && panneau.json.mesures.lignes === 2,
+        `panneau · un panneau « card » qui contient le tableau n'est pas une unité (seule la ligne feuille l'est), et sa barre d'outils n'est pas comparée : SKIP, aucune ligne à deux contrôles (obtenu ${panneau.json?.verdict}, ${panneau.json?.mesures?.lignes} unités)`);
+      const parScript = lancerEC(page('par-script.html', '<table><thead><tr><th>Nom</th><th>Actions</th></tr></thead><tbody id="t"></tbody></table>',
+        { apres: `<script>document.getElementById('t').innerHTML = '<tr><td>Rendue</td><td><form method="post" action="/x/role"><input type="hidden" name="id" value="9"><button>Accorder</button></form><form method="post" action="/x/role"><input type="hidden" name="id" value="9"><button>Promouvoir</button></form></td></tr>';</script>` }));
+      ligne(parScript.code === 1 && parScript.ec1.length === 1 && /Rendue/.test(parScript.ec1[0].msg),
+        `page rendue · des lignes bâties par script après le chargement sont lues dans la page RENDUE, pas dans le fichier : FAIL (obtenu ${parScript.json?.verdict}, ${parScript.ec1.length} EC1)`);
+      const sansLigne = lancerEC(page('sans-ligne.html', '<p>Aucun tableau.</p><a href="/a">Un</a><a href="/a">Deux</a>'));
+      ligne(sansLigne.code === 2 && sansLigne.json?.verdict === 'SKIP' && /^aucune ligne ni carte à juger sur 1 écran\(s\) : ni ligne de table, ni carte reconnue/.test(sansLigne.json?.non_juge?.[0] || ''),
+        `sans objet · une page sans ligne ni carte : SKIP exit 2, « aucune ligne ni carte à juger » en tête du non_juge — jamais un PASS (obtenu ${sansLigne.json?.verdict}, exit ${sansLigne.code})`);
+      const unSeul = lancerEC(page('un-seul.html', tableau([['A', '<a href="/a">Voir</a>'], ['B', '<a href="/b">Voir</a>']])));
+      ligne(unSeul.code === 2 && /2 ligne\(s\) ou carte\(s\) relevée\(s\), aucune ne porte deux contrôles/.test(unSeul.json?.non_juge?.[0] || ''),
+        `sans objet · des lignes à un seul contrôle : SKIP exit 2, le non_juge dit que 2 lignes ont été relevées sans rien à comparer (obtenu ${unSeul.json?.verdict}, exit ${unSeul.code})`);
+
+      // ── Les portes ──
+      const absente = lancerEC(path.join(dossierEC, 'absente.html'));
+      ligne(absente.code === 2 && absente.json?.verdict === 'SKIP' && /cible introuvable/.test(absente.json?.non_juge?.[0] || ''), 'porte · une cible introuvable rend SKIP exit 2 avec son motif, jamais PASS');
+      const tiers = lancerEC('https://exemple.invalid/page', '--accepter-certificat-local');
+      ligne(tiers.code === 2 && tiers.json?.verdict === 'SKIP' && /REFUSÉ/.test(tiers.json?.non_juge?.[0] || ''), 'porte · --accepter-certificat-local refusé pour un hôte hors boucle locale : SKIP exit 2, rien n\'est jugé');
+      const statut = lancerEC(fx('effets-controles-rouge.html'), '--statut-attendu', '4o4');
+      ligne(statut.code === 2 && statut.json?.verdict === 'SKIP' && /illisible/.test(statut.json?.non_juge?.[0] || ''), 'porte · --statut-attendu qui n\'est pas un code HTTP est refusé à voix haute (SKIP exit 2), jamais ignoré');
+
+      // ── Dans la critique : run-oracles-design, avec un faux dossier personnel (render_page.py et oracle-a11y.py factices) ──
+      const maison = path.join(dossierEC, 'maison');
+      for (const [source, cible] of [
+        ['faux-render-page.py', ['.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py']],
+        ['faux-oracle-a11y.py', ['.claude', 'skills', 'quality-oracles', 'scripts', 'oracle-a11y.py']],
+      ]) {
+        const dest = path.join(maison, ...cible);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(fx(source), dest);
+      }
+      const agreger = (cible, ...plus) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), cible, ...plus, '--json-only'], {
+          encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, USERPROFILE: maison, HOME: maison, PYTHONUTF8: '1' },
+        });
+        let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+        const o = (json?.oracles || []).find(x => x.oracle === 'oracle-effets-controles');
+        return { code: r.status, json, o, sansObjet: (json?.non_juge || []).filter(n => /^oracle-effets-controles : SANS OBJET/.test(n)) };
+      };
+      const statique = agreger(fx('effets-controles-rouge.html'));
+      ligne(statique.o === undefined && statique.sansObjet.length === 1 && /ni --rendu ni --instance/.test(statique.sansObjet[0]),
+        'critique · sans --rendu ni --instance : le juge n\'est pas lancé et le dit SANS OBJET à voix haute, jamais un PASS muet');
+      const instance = agreger(fx('effets-controles-verte.html'), '--instance', fx('effets-controles-rouge.html'));
+      ligne(instance.o?.verdict === 'FAIL' && instance.o.findings.some(f => f.regle === 'EC1') && instance.o.ecarts_durs === 1,
+        `critique · --instance : l'écran servi est jugé lui-même, la page rouge servie rend FAIL (EC1) même si la page de conception est verte (obtenu ${instance.o?.verdict ?? 'absent'})`);
+      const instanceVerte = agreger(fx('effets-controles-rouge.html'), '--instance', fx('effets-controles-verte.html'));
+      ligne(instanceVerte.o?.verdict === 'PASS' && instanceVerte.sansObjet.length === 0,
+        `critique · --instance : l'écran servi sans le doublon rend PASS même si la page de conception porte le doublon (obtenu ${instanceVerte.o?.verdict ?? 'absent'})`);
+      const seul = agreger(fx('effets-controles-rouge.html'), '--oracle', 'effets-controles');
+      ligne(seul.json?.oracles?.length === 1 && seul.o?.verdict === 'FAIL' && seul.code === 1,
+        `critique · --oracle effets-controles joue ce seul juge sur la page rendue (obtenu ${seul.json?.oracles?.length} oracle, ${seul.o?.verdict}, exit ${seul.code})`);
+      const seulSansLigne = agreger(path.join(dossierEC, 'sans-ligne.html'), '--oracle', 'effets-controles');
+      ligne(seulSansLigne.o?.verdict === 'SKIP' && /aucune ligne ni carte à juger/.test(seulSansLigne.o?.raison || '') && seulSansLigne.code === 2,
+        `critique · --oracle seul sur une page sans ligne : SKIP exit 2 avec son motif (obtenu ${seulSansLigne.o?.verdict}, exit ${seulSansLigne.code})`);
+      const sonde = agreger(fx('effets-controles-verte.html'), '--rendu');
+      if ((sonde.json?.oracles || []).some(x => /^render_page/.test(x.oracle) && x.verdict === 'SKIP')) {
+        console.log('  SKIP  critique de bout en bout sous --rendu : outillage de rendu (Python avec playwright) indisponible pour render_page.py factice');
+        sautes.push('oracle-effets-controles (critique --rendu)');
+      } else {
+        ligne(sonde.o?.verdict === 'PASS' && sonde.sansObjet.length === 0,
+          `critique · --rendu sur la page verte : oracle-effets-controles est joué et PASS (obtenu ${sonde.o?.verdict ?? 'absent'})`);
+        const r = agreger(fx('effets-controles-rouge.html'), '--rendu');
+        ligne(r.o?.verdict === 'FAIL' && r.o.findings.some(f => f.regle === 'EC1') && r.o.ecarts_durs === 1,
+          `critique · --rendu sur la page rouge : oracle-effets-controles FAIL (EC1) dans l'agrégat — un sélecteur et un bouton qui font la même chose ne passent plus la critique (obtenu ${r.o?.verdict ?? 'absent'}, ${r.o?.ecarts_durs} écart dur)`);
+        const sansLigneRendu = agreger(fx('tokens-verte.html'), '--rendu');
+        ligne(sansLigneRendu.o === undefined && sansLigneRendu.sansObjet.length === 1 && /aucune ligne ni carte à juger/.test(sansLigneRendu.sansObjet[0]),
+          'critique · une page sans ligne ni carte : SANS OBJET dit, l\'agrégat ne tombe pas en INDÉTERMINÉ pour autant');
+      }
+    } finally {
+      fs.rmSync(dossierEC, { recursive: true, force: true, maxRetries: 5 });
     }
   }
 }
