@@ -56,6 +56,13 @@ déclare — jamais de conformité jugée sans référentiel.
    d'entrée de la page avec la nature de chacun. Cette liste est jointe au rapport telle
    quelle : c'est la même mesure qu'en maquette, donc un écart maquette → produit se lit
    d'une colonne à l'autre au lieu de se plaider.
+   **Un effet, un contrôle par ligne** (TF-3017) : sur chaque ligne de table et chaque carte de la page rendue ou de
+   l'instance servie, `oracle-effets-controles` (EC1–EC2) relève l'effet de chaque contrôle (méthode, adresse, champs cachés,
+   valeur choisie d'un sélecteur ; adresse d'un lien ; attribut déclaratif d'un bouton à script) et refuse deux contrôles d'une
+   même ligne qui mènent au même effet sur le même objet. Il se joue par `run-oracles-design.mjs <page> --instance <url>` ou
+   `--rendu`, et son champ `registre` est joint au rapport. *Mesure qui l'impose* : le 02/12/2026, un sélecteur de rôle posé sur
+   chaque ligne d'une page de gestion des identités doublait le bouton « Accorder Opérateur » de la même ligne ; 3 parcours e2e,
+   2 tests ciblés et la critique étaient au vert, le porteur l'a vu à la première capture.
 4. **Rendu réel** : `run-oracles-design.mjs <page> --rendu --tokens <tokens-reference>` sur les
    pages clés du produit (ou `render_page.py` contre l'instance servie), **deux thèmes**, tous
    breakpoints — V1 débordements, V2 contraste, V4 chevauchements, a11y. Une page qui porte des éléments
@@ -256,7 +263,8 @@ où chaque écart est un retour prêt à consigner :
   attendu: <ce que la référence promet, avec sa source>
   constate: <ce que le produit montre, avec sa preuve>
   gravite: bloquant | majeur | mineur
-  correction: <proposition actionnable côté development>
+  correction: <proposition actionnable côté development ; si elle ajoute un contrôle à une ligne ou à une carte, elle liste d'abord
+              les contrôles de cette ligne qui touchent déjà la même donnée, chacun avec son effet, et dit lequel elle retire ou corrige>
 ```
 
 Ces écarts sont versés par l'orchestrateur au ledger du run (`type: retour`,

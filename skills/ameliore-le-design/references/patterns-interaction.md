@@ -29,6 +29,19 @@ même `href` partout sur cet écran. Deux occurrences du même libellé avec des
 différentes sont soit une incohérence à corriger, soit deux actions distinctes qui
 doivent porter des libellés distincts — jamais les deux à la fois en silence.
 
+**Une même cible, un seul contrôle par ligne ou carte** (TF-3017). La réciproque de la règle
+précédente : deux contrôles d'une même ligne ou carte ne mènent pas au même effet sur le même
+objet (même méthode, même adresse, mêmes champs, même valeur choisie d'un sélecteur). **Avant
+d'ajouter un contrôle à une ligne ou à une carte, la correction dresse la liste des contrôles
+qui touchent déjà la même donnée**, chacun avec son effet (méthode, adresse, champs cachés,
+valeur choisie) ; si l'un d'eux fait déjà le travail, on le corrige ou on le retire, on n'en
+ajoute pas un second. Le fait : le 02/12/2026, chez Produit-82, une correction a posé un
+sélecteur de rôle sur chaque ligne d'une page de gestion des identités alors que le bouton
+« Accorder Opérateur » de la même ligne changeait déjà le rôle ; 3 parcours e2e, 2 tests ciblés
+et la critique étaient au vert, le porteur l'a vu à la première capture. Contrôle exécutable :
+`oracle-effets-controles` (EC1–EC2), joué par `run-oracles-design.mjs <page> --instance <url>`
+ou `--rendu`.
+
 **Un seul CTA visible par écran** (RD-6 : renvoi de design 6, 2ᵉ inspection utilisateur
 du premier produit —
 rendre des doublons *fonctionnels* ne suffit pas, l'utilisateur les a re-signalés après le
