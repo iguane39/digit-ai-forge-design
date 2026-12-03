@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Maquette — oracle-navigation-servie</title>
+<!-- provenance : TF-3043 (retour de Produit-82 du 03/12/2026, RT-123). La maquette d'une page de gestion des identités : un volet de navigation à
+     quatre pages, et, dans l'inspecteur à droite, le badge d'état « Mise en service 1/3 », qui n'est PAS une entrée du volet. C'est la liste de
+     libellés de son <nav> que les fixtures navigation-servie-verte.html et navigation-servie-rouge.html sont comparées. -->
+<style>
+  body { margin: 0; background: #F3F4F6; color: #111827; font-family: sans-serif; }
+  .page { display: flex; min-height: 100vh; }
+  nav.volet { width: 220px; background: #FFFFFF; border-right: 1px solid #E5E7EB; padding: 16px; }
+  nav.volet h2 { font-size: 13px; margin: 0 0 8px; color: #374151; }
+  nav.volet ul { list-style: none; margin: 0; padding: 0; }
+  nav.volet a { display: block; padding: 8px 10px; color: #1D4ED8; text-decoration: none; }
+  main { flex: 1; padding: 24px; }
+  table { border-collapse: collapse; background: #FFFFFF; width: 100%; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #E5E7EB; }
+  aside.inspecteur { width: 260px; background: #FFFFFF; border-left: 1px solid #E5E7EB; padding: 16px; }
+  .badge { display: inline-block; padding: 4px 10px; background: #E5E7EB; color: #111827; border-radius: 12px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <nav class="volet" aria-label="Navigation principale">
+    <h2>Pilotage</h2>
+    <ul>
+      <li><a href="#tableau">Tableau de bord</a></li>
+      <li><a href="#identites">Identités</a></li>
+      <li><a href="#journal">Journal</a></li>
+      <li><a href="#parametres">Paramètres</a></li>
+    </ul>
+  </nav>
+  <main>
+    <h1>Identités</h1>
+    <table>
+      <thead><tr><th>Identité</th><th>Rôle</th></tr></thead>
+      <tbody>
+        <tr><td>Alice Martin</td><td>Lecteur</td></tr>
+        <tr><td>Bruno Lefèvre</td><td>Opérateur</td></tr>
+      </tbody>
+    </table>
+  </main>
+  <aside class="inspecteur" aria-label="Inspecteur">
+    <h2>État du projet</h2>
+    <p class="badge">Mise en service 1/3</p>
+    <p>Étape suivante : ouvrir le tableau de bord.</p>
+  </aside>
+</div>
+</body>
+</html>

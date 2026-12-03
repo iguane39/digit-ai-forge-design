@@ -1194,6 +1194,21 @@ const CAS = [
     verte: [fx('effets-controles-verte.html')],
     rouge: [fx('effets-controles-rouge.html')],
   },
+  {
+    // TF-3043 (03/12/2026, retour de Produit-82, RT-123) — LA NAVIGATION SERVIE NE PORTE QUE DES LIENS VERS DES PAGES, ET LA LISTE DE LA MAQUETTE. Un badge
+    // d'état inerte, « Mise en service 0/3 », a vécu 7 jours comme entrée du volet de navigation d'une page reprise d'une maquette, entre deux liens ; la
+    // maquette le plaçait dans l'inspecteur. render_page, oracle-exploitabilite et la comparaison des 6 écrans à la maquette étaient au vert : aucun juge ne
+    // lisait la liste des entrées d'une navigation. La verte est la page fidèle (les quatre pages de la maquette en liens, le badge dans l'inspecteur, un
+    // compteur à côté d'un lien, un titre de groupe, la page courante, un fil d'Ariane écarté) ; la rouge est le cas réel (le badge en paragraphe entre
+    // deux liens, un lien à href « # », une page que la maquette n'a pas, une page de la maquette absente) : NS1, NS3, NS4 ; NS5 est joué par une
+    // admission au motif trop court (« court »), qui n'en est pas une. NS2, les admissions valables, l'écran choisi par l'ancre et les portes se jouent au
+    // bloc dédié plus bas.
+    rendu: true,
+    oracle: 'oracle-navigation-servie.mjs',
+    regles: ['NS1', 'NS3', 'NS4', 'NS5'],
+    verte: [fx('navigation-servie-verte.html'), '--maquette', fx('navigation-servie-maquette.html')],
+    rouge: [fx('navigation-servie-rouge.html'), '--maquette', fx('navigation-servie-maquette.html'), '--admettre-entree', 'Statistiques=court'],
+  },
 ];
 
 const OUTILLAGE_RENDU = detecterOutillageRendu();
@@ -5559,6 +5574,219 @@ if (!OUTILLAGE_DOCUMENT.ok) {
       }
     } finally {
       fs.rmSync(dossierEC, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }
+}
+
+// TF-3043 (03/12/2026, retour de Produit-82, RT-123) — oracle-navigation-servie AU DÉTAIL, puis dans la critique (run-oracles-design). Un badge d'état inerte
+// (« Mise en service 0/3 ») a vécu 7 jours comme entrée du volet de navigation d'une page reprise d'une maquette qui le plaçait dans l'inspecteur ; render_page,
+// oracle-exploitabilite et la comparaison des 6 écrans à la maquette étaient au vert. Les pages d'essai sont écrites dans un dossier jetable : chacune porte UN
+// cas (le badge en paragraphe, en liste, les quatre liens sans page, le fragment, la page courante, le compteur, le titre de groupe, la bascule, l'action,
+// le fil d'Ariane, l'aside, le contenu caché, le menu replié, la navigation bâtie par script, la maquette à deux écrans, les admissions, les portes). L'agrégat
+// est joué avec un faux render_page.py dans un faux dossier personnel, comme pour oracle-effets-controles : ce qui est jugé ici est l'entrée de l'oracle dans le
+// point d'entrée unique.
+{
+  console.log('\noracle-navigation-servie (TF-3043) — la navigation servie ne porte que des liens vers des pages, et la liste de la maquette : aux deux sens, puis dans la critique');
+  if (!OUTILLAGE_RENDU.ok) {
+    console.log(`  SKIP  outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+    sautes.push('oracle-navigation-servie (détail)');
+  } else {
+    const dossierNS = fs.mkdtempSync(path.join(os.tmpdir(), 'navigation-servie-'));
+    try {
+      const maquetteNS = fx('navigation-servie-maquette.html');
+      const lancerNS = (page, ...plus) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'oracle-navigation-servie.mjs'), page, ...plus, '--json-only'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+        let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+        const de = regle => (json?.findings || []).filter(f => f.regle === regle);
+        const durs = (json?.findings || []).filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
+        return { code: r.status, json, durs, ns0: de('NS0'), ns1: de('NS1'), ns2: de('NS2'), ns3: de('NS3'), ns4: de('NS4'), ns5: de('NS5'), nj: json?.non_juge || [] };
+      };
+      // une page d'essai : le corps est donné en HTML brut
+      const page = (nom, corps, { apres = '' } = {}) => {
+        const f = path.join(dossierNS, nom);
+        fs.writeFileSync(f, `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${nom}</title><style>body{font-family:sans-serif}nav a,nav p,nav li,nav span,nav div{display:block;padding:4px 8px}</style></head><body>${corps}${apres}</body></html>`, 'utf8');
+        return f;
+      };
+      const liens = ['Tableau de bord', 'Identités', 'Journal', 'Paramètres'].map(l => `<a href="/${l.slice(0, 3).toLowerCase()}">${l}</a>`);
+
+      // ── Les deux sens, sur les fixtures de la table CAS ──
+      const vert = lancerNS(fx('navigation-servie-verte.html'), '--maquette', maquetteNS);
+      ligne(vert.code === 0 && vert.json?.verdict === 'PASS' && vert.durs.length === 0 && vert.json?.findings?.[0]?.msg === 'NS1–NS5 sans écart'
+        && vert.json.mesures.entrees === 4 && vert.json.mesures.entrees_liens === 4 && vert.json.mesures.entrees_maquette === 4 && vert.json.mesures.navigations_ecartees === 1 && vert.json.mesures.titres_de_groupe === 1,
+        `sens vert · la page servie fidèle (4 liens, badge dans l'inspecteur, compteur à côté d'un lien, titre de groupe, page courante, fil d'Ariane écarté) : PASS exit 0, « NS1–NS5 sans écart », 4 entrées servies contre 4 de la maquette (obtenu ${vert.json?.verdict}, exit ${vert.code}, ${vert.json?.mesures?.entrees} entrées)`);
+      ligne(JSON.stringify(vert.json?.registre?.[0]?.entrees?.map(e => e.libelle)) === JSON.stringify(['TABLEAU DE BORD', 'Identites', 'Journal', 'Paramètres']) && vert.json?.registre?.[0]?.entrees?.[2]?.cible === '/journal',
+        'sens vert · le registre rend la liste des entrées lues avec leur nature et leur cible : le compteur « 3 » à côté de « Journal » n\'est pas une entrée, les libellés (autres accents, autres majuscules) sont rendus tels que la page les écrit');
+      const rouge = lancerNS(fx('navigation-servie-rouge.html'), '--maquette', maquetteNS, '--admettre-entree', 'Statistiques=court');
+      ligne(rouge.code === 1 && rouge.json?.verdict === 'FAIL' && rouge.ns1.length === 2 && rouge.ns3.length === 2 && rouge.ns4.length === 1 && rouge.ns5.length === 1 && rouge.ns1.every(f => f.sev === 'bloquant') && rouge.ns3.every(f => f.sev === 'bloquant') && rouge.ns4[0].sev === 'avertissement',
+        `sens rouge · le cas réel : FAIL exit 1, NS1 ×2 (le badge, le lien « # »), NS3 ×2 (le badge, « Statistiques »), NS4 ×1 en avertissement (« Paramètres »), NS5 ×1 (admission au motif trop court) (obtenu NS1 ${rouge.ns1.length}, NS3 ${rouge.ns3.length}, NS4 ${rouge.ns4.length}, NS5 ${rouge.ns5.length}, exit ${rouge.code})`);
+      const badge = rouge.ns1.find(f => f.entree === 'Mise en service 0/3');
+      ligne(/« Mise en service 0\/3 » est un texte sans lien dans la navigation « nav\.volet \[Navigation principale\] » : ce n'est pas un lien vers une page\. Une navigation mène à des pages/.test(badge?.msg || '')
+        && /« Journal » est un lien à href « # »/.test(rouge.ns1.find(f => f.entree === 'Journal')?.msg || '') && /« Paramètres »/.test(rouge.ns4[0]?.msg || '') && /ABSENTE de la navigation de la maquette/.test(rouge.ns3.find(f => f.entree === 'Statistiques')?.msg || ''),
+        'sens rouge · le constat nomme l\'entrée, sa nature (un texte sans lien, un lien à href « # »), la navigation qui la porte, et dit le remède ; NS4 nomme la page de la maquette absente');
+      ligne(rouge.json?.registre?.[0]?.entrees?.length === 5 && rouge.json.registre[0].entrees[1].nature === 'texte' && rouge.json.registre[0].entrees[3].nature === 'lien à href #',
+        'sens rouge · le registre rend les 5 entrées dans l\'ordre de la page, le badge en nature « texte » entre deux liens');
+      // LE CAS RÉEL, avant : la comparaison à la maquette qui existait rendait PASS sur cette page. Elle compte une navigation, pas ses entrées.
+      const fidelite = spawnSync(process.execPath, [path.join(ici, 'oracle-fidelite-maquette.mjs'), fx('navigation-servie-rouge.html'), '--maquette', maquetteNS, '--json-only'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+      let fideliteJson = null; try { fideliteJson = JSON.parse(fidelite.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+      ligne(fidelite.status === 0 && fideliteJson?.verdict === 'PASS',
+        `cas réel · avant : oracle-fidelite-maquette rend PASS (exit 0) sur la page où le badge est une entrée du volet — elle a les régions, composants et colonnes de la maquette ; c'est la liste des entrées qu'aucun juge ne lisait (obtenu ${fideliteJson?.verdict}, exit ${fidelite.status})`);
+
+      // ── Sans maquette ──
+      const sansMaquette = lancerNS(fx('navigation-servie-rouge.html'));
+      ligne(sansMaquette.code === 1 && sansMaquette.ns1.length === 2 && sansMaquette.ns3.length === 0 && sansMaquette.ns4.length === 0 && sansMaquette.nj.some(n => /^aucune maquette fournie \(--maquette, ou --fidele-a au point d'entrée\)/.test(n) && /Ce n'est pas un PASS de la fidélité de la navigation/.test(n)),
+        `sans maquette · NS1 est jugé seul (FAIL, 2 entrées) et le non_juge dit que la liste n'a pas été comparée à celle de la maquette (obtenu NS1 ${sansMaquette.ns1.length}, NS3 ${sansMaquette.ns3.length}, exit ${sansMaquette.code})`);
+      const paragraphe = lancerNS(page('badge-paragraphe.html', `<nav aria-label="Navigation">${liens[0]}<p class="badge">Mise en service 0/3</p>${liens[1]}</nav>`));
+      ligne(paragraphe.code === 1 && paragraphe.ns1.length === 1 && paragraphe.ns1[0].nature === 'texte' && paragraphe.ns1[0].entree === 'Mise en service 0/3',
+        `cas réel · un paragraphe posé entre deux liens du <nav> : NS1 sur « Mise en service 0/3 », sans maquette (obtenu ${paragraphe.json?.verdict}, ${paragraphe.ns1.length} NS1)`);
+      const enListe = lancerNS(page('badge-liste.html', `<nav aria-label="Navigation"><ul><li><a href="/a">Accueil</a></li><li><span class="badge">Mise en service <b>0</b>/3</span></li><li><a href="/b">Identités</a></li></ul></nav>`));
+      ligne(enListe.code === 1 && enListe.ns1.length === 1 && enListe.ns1[0].entree === 'Mise en service 0/3',
+        `en liste · le badge dans un <li> sans lien est la même entrée inerte : NS1 (obtenu ${enListe.json?.verdict}, ${enListe.ns1.length} NS1, libellé « ${enListe.ns1[0]?.entree} »)`);
+      const premierItem = lancerNS(page('premier-item.html', `<nav aria-label="Navigation"><ul><li><span class="badge">Mise en service 0/3</span></li><li><a href="/a">Accueil</a></li><li><a href="/b">Identités</a></li></ul></nav>`));
+      ligne(premierItem.code === 1 && premierItem.ns1.length === 1,
+        `premier item · le premier <li> d'une liste n'est pas un titre de groupe : un badge placé en tête de liste est une entrée, NS1 (obtenu ${premierItem.json?.verdict}, ${premierItem.ns1.length} NS1)`);
+      const quatre = lancerNS(page('quatre-liens.html', `<nav aria-label="Navigation"><a href="/ok">Accueil</a><a>Sans adresse</a><a href="">Adresse vide</a><a href="#">Dièse</a><a href="javascript:void(0)">Script</a></nav>`));
+      ligne(quatre.code === 1 && quatre.ns1.length === 4 && ['lien sans href', 'lien à href vide', 'lien à href #', 'lien à href javascript'].every(n => quatre.ns1.some(f => f.nature === n)) && quatre.json.mesures.entrees_liens === 1,
+        `liens sans page · pas de href, href vide, « # » et javascript: : quatre NS1 de quatre natures, le lien qui a une adresse est le seul compté lien (obtenu ${quatre.ns1.length} NS1, ${quatre.json?.mesures?.entrees_liens} lien)`);
+
+      // ── Ce qui n'est pas une entrée, ou n'est pas un défaut ──
+      const admis = lancerNS(page('admis.html', `<nav aria-label="Navigation"><h2>Pilotage</h2><a href="#tableau">Tableau</a><a href="/id" aria-current="page">Identités</a><span aria-current="page">Journal</span><div class="groupe"><p class="titre">Réglages</p><a href="/r1">Profil</a><a href="/r2">Droits</a></div><ul><li>Gestion<ul><li><a href="/g1">Équipes</a></li><li><a href="/g2">Rôles</a></li></ul></li></ul><div><a href="/m">Messages</a><span class="n">3</span></div><button type="button" aria-expanded="false" aria-controls="s">Plus</button><form role="search"><input type="search" aria-label="Rechercher"></form><span style="position:absolute;width:1px;height:1px;padding:0;overflow:hidden">Menu</span></nav>`));
+      ligne(admis.code === 0 && admis.json?.verdict === 'PASS' && admis.durs.length === 0 && admis.ns2.length === 0 && admis.json?.findings?.[0]?.msg === 'NS1–NS5 sans écart' && admis.json.mesures.entrees === 8 && admis.json.mesures.bascules_de_groupe === 1,
+        `ce qui n'est pas un défaut · un fragment (#tableau), une page courante en lien ou en texte (aria-current), un titre h2, un titre de groupe (premier élément d'un groupe de liens), le texte d'un <li> qui porte une sous-liste, un compteur à côté d'un lien, la bascule d'un groupe, un champ de recherche et un texte réservé aux lecteurs d'écran : PASS sans écart, 8 entrées (obtenu ${admis.json?.verdict}, ${admis.json?.mesures?.entrees} entrées, ${admis.json?.mesures?.bascules_de_groupe} bascule)`);
+      const action = lancerNS(page('action.html', `<nav aria-label="Navigation">${liens[0]}${liens[1]}<form method="post" action="/deconnexion"><button type="submit">Se déconnecter</button></form></nav>`));
+      ligne(action.code === 0 && action.json?.verdict === 'PASS' && action.ns2.length === 1 && action.ns2[0].sev === 'avertissement' && /« Se déconnecter » est une ACTION/.test(action.ns2[0].msg) && action.ns1.length === 0,
+        `action · un bouton de déconnexion dans la navigation est un avertissement NS2, jamais un échec : PASS exit 0 (obtenu ${action.json?.verdict}, ${action.ns2.length} NS2, ${action.ns1.length} NS1)`);
+      const ariane = lancerNS(page('ariane.html', `<nav aria-label="Fil d'Ariane"><a href="/">Accueil</a> <span>›</span> <span>Identités</span></nav><nav class="pagination" aria-label="Pagination"><a href="/p1">1</a> <span>2</span> <span>…</span></nav><p>Corps.</p>`));
+      ligne(ariane.code === 2 && ariane.json?.verdict === 'SKIP' && /^aucune navigation à juger sur 1 écran\(s\) : ni <nav>, ni \[role="navigation"\], ni aside de navigation reconnu — NS1–NS5 sans objet\. Ce n'est pas un PASS/.test(ariane.nj[0] || '') && ariane.json.mesures.navigations_ecartees === 2,
+        `fil d'Ariane et pagination · leur page courante et leurs séparateurs en texte ne sont pas des entrées : les deux <nav> sont écartées et comptées, rien à juger = SKIP exit 2, jamais un PASS (obtenu ${ariane.json?.verdict}, exit ${ariane.code}, ${ariane.json?.mesures?.navigations_ecartees} écartée(s))`);
+
+      // ── Les navigations reconnues ──
+      const aside = lancerNS(page('aside.html', `<aside class="volet-lateral"><a href="/a">Accueil</a><p>Mise en service 0/3</p><a href="/b">Identités</a></aside><aside class="inspecteur"><p>Détail</p><p>Version 2</p><a href="/x">Voir</a></aside>`));
+      ligne(aside.code === 1 && aside.ns1.length === 1 && aside.ns1[0].entree === 'Mise en service 0/3' && aside.json.mesures.navigations === 1,
+        `aside · l'aside dont la classe dit un volet est une navigation (NS1 sur son badge) ; l'aside d'inspecteur, dont le nom ne dit pas une navigation, n'est pas lu : une seule navigation (obtenu ${aside.ns1.length} NS1, ${aside.json?.mesures?.navigations} navigation(s))`);
+      const asideNav = lancerNS(page('aside-nav.html', `<aside class="sidebar"><nav aria-label="Principale"><a href="/a">Accueil</a><a href="/b">Identités</a></nav><p>Mise en service 0/3</p></aside>`));
+      ligne(asideNav.code === 0 && asideNav.json?.verdict === 'PASS' && asideNav.json.mesures.navigations === 1 && asideNav.json.mesures.entrees === 2 && asideNav.nj.some(n => /un élément posé dans l'aside hors de ce <nav> n'est pas lu/.test(n)),
+        `aside et nav · un aside de navigation qui contient un <nav> est lu par ce <nav> seul : le badge posé dans l'aside hors du <nav> n'est pas lu, et le non_juge le dit (limite connue) (obtenu ${asideNav.json?.verdict}, ${asideNav.json?.mesures?.navigations} navigation, ${asideNav.json?.mesures?.entrees} entrées)`);
+      const roleNav = lancerNS(page('role-navigation.html', `<div role="navigation" aria-label="Menu"><a href="/a">Accueil</a><span>Bientôt</span></div>`));
+      ligne(roleNav.code === 1 && roleNav.ns1.length === 1 && roleNav.ns1[0].entree === 'Bientôt',
+        `rôle · un élément [role="navigation"] est une navigation : le texte « Bientôt » qui n'est pas un lien est NS1 (obtenu ${roleNav.json?.verdict}, ${roleNav.ns1.length} NS1)`);
+      const cache = lancerNS(page('cache.html', `<nav class="tiroir" aria-label="Menu mobile" style="display:none"><a href="/a">Accueil</a><p>Mise en service 0/3</p></nav><nav aria-label="Principale">${liens[0]}${liens[1]}</nav>`));
+      ligne(cache.code === 0 && cache.ns1.length === 0 && cache.json.mesures.entrees === 2 && cache.json.mesures.entrees_non_rendues >= 1 && cache.nj.some(n => /entrée\(s\) non rendue\(s\)/.test(n)),
+        `contenu caché · un tiroir mobile masqué par la mise en page n'est pas lu, et le non_juge compte ce qui ne l'a pas été (obtenu ${cache.json?.verdict}, ${cache.json?.mesures?.entrees} entrées, ${cache.json?.mesures?.entrees_non_rendues} non rendue(s))`);
+      const replie = lancerNS(page('replie.html', `<nav aria-label="Principale">${liens[0]}<details><summary>Plus</summary><p>Version 2</p></details></nav>`));
+      ligne(replie.code === 1 && replie.ns1.length === 1 && replie.ns1[0].entree === 'Version 2' && replie.json.mesures.bascules_de_groupe === 1,
+        `menu replié · le contenu d'un <details> fermé de la navigation est lu (la bascule <summary> n'est pas une entrée, son contenu oui) : NS1 sur « Version 2 » (obtenu ${replie.json?.verdict}, ${replie.ns1.length} NS1)`);
+      const parScript = lancerNS(page('par-script.html', '<nav id="n" aria-label="Principale"></nav>',
+        { apres: `<script>document.getElementById('n').innerHTML = '<a href="/a">Accueil</a><p>Mise en service 0/3</p><a href="/b">Identités</a>';</script>` }));
+      ligne(parScript.code === 1 && parScript.ns1.length === 1 && parScript.ns1[0].entree === 'Mise en service 0/3',
+        `page rendue · une navigation bâtie par script après le chargement est lue dans la page RENDUE, pas dans le fichier : NS1 (obtenu ${parScript.json?.verdict}, ${parScript.ns1.length} NS1)`);
+
+      // ── La comparaison à la maquette ──
+      const renomme = lancerNS(page('renomme.html', `<nav aria-label="Principale"><a href="/t">Tableau de bord</a><a href="/u">Utilisateurs</a><a href="/j">Journal</a><a href="/p">Paramètres</a></nav>`), '--maquette', maquetteNS);
+      ligne(renomme.code === 1 && renomme.ns3.length === 1 && renomme.ns3[0].entree === 'Utilisateurs' && renomme.ns4.length === 1 && renomme.ns4[0].entrees?.join() === 'Identités' && renomme.ns1.length === 0,
+        `entrée renommée · « Utilisateurs » pour « Identités » : une entrée servie absente (NS3, bloquant, même si c'est un lien) et une entrée de la maquette absente (NS4, avertissement) (obtenu NS3 ${renomme.ns3.length}, NS4 ${renomme.ns4.length}, NS1 ${renomme.ns1.length})`);
+      const enPlus = lancerNS(page('en-plus-chiffres.html', `<nav aria-label="Principale"><a href="/t">Tableau de bord</a><a href="/i">IDENTITES 12</a><a href="/j">Journal (4)</a><a href="/p">Paramètres</a></nav>`), '--maquette', maquetteNS);
+      ligne(enPlus.code === 1 && enPlus.ns3.length === 2,
+        `normalisation · les chiffres sont lus « # » mais pas effacés : « IDENTITES 12 » (« identites # ») et « Journal (4) » (« journal # ») ne sont ni « Identités » ni « Journal » de la maquette : deux NS3 (obtenu ${enPlus.ns3.length} NS3)`);
+      const deuxEcrans = path.join(dossierNS, 'maquette-deux-ecrans.html');
+      fs.writeFileSync(deuxEcrans, `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Deux écrans</title></head><body><nav id="n" aria-label="Principale"></nav><script>const e = { a: ['Accueil', 'Aide'], b: ['Tableau', 'Journal'] }; const h = (location.hash || '#a').slice(1); document.getElementById('n').innerHTML = e[h].map(x => '<a href="#' + x + '">' + x + '</a>').join('');</script></body></html>`, 'utf8');
+      const pageB = page('page-b.html', `<nav aria-label="Principale"><a href="/t">Tableau</a><a href="/j">Journal</a></nav>`);
+      const ecranB = lancerNS(pageB, '--maquette', deuxEcrans + '#b');
+      const ecranA = lancerNS(pageB, '--maquette', deuxEcrans + '#a');
+      ligne(ecranB.code === 0 && ecranB.json?.verdict === 'PASS' && ecranA.code === 1 && ecranA.ns3.length === 2 && ecranA.ns4.length === 1,
+        `écran choisi par l'ancre · la page est la navigation de l'écran « b » de la maquette à deux écrans : PASS contre #b, NS3 ×2 et NS4 contre #a (obtenu ${ecranB.json?.verdict} / ${ecranA.json?.verdict}, ${ecranA.ns3.length} NS3)`);
+      const sansNavigationServie = lancerNS(page('sans-navigation.html', '<main><h1>Identités</h1><p>Aucune navigation.</p></main>'), '--maquette', maquetteNS);
+      ligne(sansNavigationServie.code === 0 && sansNavigationServie.json?.verdict === 'PASS' && sansNavigationServie.ns4.length === 1 && /4 entrée\(s\) de la navigation de la maquette absente\(s\)/.test(sansNavigationServie.ns4[0].msg)
+        && sansNavigationServie.nj.some(n => /^la page servie ne porte aucune entrée de navigation rendue/.test(n)),
+        `page sans navigation · la maquette en porte une : NS4 sur ses 4 entrées en avertissement, et le non_juge dit que NS1 n'avait rien à lire (obtenu ${sansNavigationServie.json?.verdict}, ${sansNavigationServie.ns4.length} NS4)`);
+      const maquetteSans = page('maquette-sans-navigation.html', '<main><h1>Maquette</h1></main>');
+      const contreSans = lancerNS(fx('navigation-servie-verte.html'), '--maquette', maquetteSans);
+      ligne(contreSans.code === 0 && contreSans.ns0.length === 1 && /ne porte aucune navigation reconnue/.test(contreSans.ns0[0].msg) && contreSans.ns3.length === 0,
+        `maquette sans navigation · aucune comparaison, dite en avertissement NS0 (pas 4 NS3 en cascade) ; NS1 reste jugé : PASS (obtenu ${contreSans.json?.verdict}, ${contreSans.ns0.length} NS0, ${contreSans.ns3.length} NS3)`);
+
+      // ── Les admissions ──
+      const valable = lancerNS(fx('navigation-servie-rouge.html'), '--maquette', maquetteNS, '--admettre-entree', 'mise en service 0/3=badge d\'état voulu par le porteur', '--admettre-entree', 'Statistiques=page neuve voulue par le porteur', '--admettre-entree', 'Journal=lien en attente de sa page, voulu');
+      ligne(valable.code === 0 && valable.json?.verdict === 'PASS' && valable.durs.length === 0 && valable.ns4.length === 1
+        && ['NS1', 'NS3'].every(r => (valable.json?.findings || []).some(f => f.regle === r && f.sev === 'info' && / — ADMIS \(--admettre-entree\) : /.test(f.msg))),
+        `admission valable · trois écarts voulus (motif de 12 caractères au moins) : PASS exit 0, chaque écart reste écrit en information avec son motif, NS4 reste en avertissement (obtenu ${valable.json?.verdict}, exit ${valable.code}, ${(valable.json?.findings || []).filter(f => f.sev === 'info').length} information(s))`);
+      const sansObjetNS = lancerNS(fx('navigation-servie-verte.html'), '--maquette', maquetteNS, '--admettre-entree', 'Inexistante=une admission qui ne correspond à rien');
+      ligne(sansObjetNS.code === 0 && sansObjetNS.ns5.length === 1 && sansObjetNS.ns5[0].sev === 'avertissement' && /admission sans objet/.test(sansObjetNS.ns5[0].msg),
+        `admission sans objet · une admission qui ne correspond à aucune entrée est un avertissement NS5 (obtenu ${sansObjetNS.ns5.length} NS5, exit ${sansObjetNS.code})`);
+
+      // ── Le remède prescrit se joue : un lien vers la page qu'il annonce ──
+      const remede = lancerNS(page('remede.html', `<nav aria-label="Navigation">${liens[0]}<a href="/mise-en-service">Mise en service 0/3</a>${liens[1]}${liens[2]}</nav>`));
+      ligne(remede.code === 0 && remede.json?.verdict === 'PASS' && remede.json?.findings?.[0]?.msg === 'NS1–NS5 sans écart',
+        `remède · le badge devenu un lien vers la page qu'il annonce : PASS sans écart (le message de NS1 propose ce geste, le sens vert le joue) (obtenu ${remede.json?.verdict})`);
+
+      // ── Les portes ──
+      const absente = lancerNS(path.join(dossierNS, 'absente.html'));
+      ligne(absente.code === 2 && absente.json?.verdict === 'SKIP' && /cible introuvable/.test(absente.nj[0] || ''), 'porte · une cible introuvable rend SKIP exit 2 avec son motif, jamais PASS');
+      const maquetteAbsente = lancerNS(fx('navigation-servie-verte.html'), '--maquette', path.join(dossierNS, 'maquette-absente.html'));
+      ligne(maquetteAbsente.code === 2 && maquetteAbsente.json?.verdict === 'SKIP' && /^maquette introuvable/.test(maquetteAbsente.nj[0] || ''), 'porte · une maquette introuvable rend SKIP exit 2 : la comparaison demandée n\'a pas eu lieu, jamais PASS');
+      const maquetteTierce = lancerNS(fx('navigation-servie-verte.html'), '--maquette', 'https://exemple.invalid/maquette');
+      ligne(maquetteTierce.code === 2 && /hôte non local/.test(maquetteTierce.nj[0] || ''), 'porte · une maquette servie par un hôte tiers est refusée (SKIP exit 2) : aucun accès réseau vers un tiers');
+      const tiers = lancerNS('https://exemple.invalid/page', '--accepter-certificat-local');
+      ligne(tiers.code === 2 && tiers.json?.verdict === 'SKIP' && /REFUSÉ/.test(tiers.nj[0] || ''), 'porte · --accepter-certificat-local refusé pour un hôte hors boucle locale : SKIP exit 2, rien n\'est jugé');
+      const statut = lancerNS(fx('navigation-servie-verte.html'), '--statut-attendu', '4o4');
+      ligne(statut.code === 2 && statut.json?.verdict === 'SKIP' && /illisible/.test(statut.nj[0] || ''), 'porte · --statut-attendu qui n\'est pas un code HTTP est refusé à voix haute (SKIP exit 2), jamais ignoré');
+
+      // ── Dans la critique : run-oracles-design, avec un faux dossier personnel (render_page.py et oracle-a11y.py factices) ──
+      const maison = path.join(dossierNS, 'maison');
+      for (const [source, cible] of [
+        ['faux-render-page.py', ['.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py']],
+        ['faux-oracle-a11y.py', ['.claude', 'skills', 'quality-oracles', 'scripts', 'oracle-a11y.py']],
+      ]) {
+        const dest = path.join(maison, ...cible);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(fx(source), dest);
+      }
+      const agreger = (cible, ...plus) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), cible, ...plus, '--json-only'], {
+          encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, USERPROFILE: maison, HOME: maison, PYTHONUTF8: '1' },
+        });
+        let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+        const o = (json?.oracles || []).find(x => x.oracle === 'oracle-navigation-servie');
+        return { code: r.status, json, o, fidelite: (json?.oracles || []).find(x => x.oracle === 'oracle-fidelite-maquette'), sansObjet: (json?.non_juge || []).filter(n => /^oracle-navigation-servie : SANS OBJET/.test(n)) };
+      };
+      const statique = agreger(fx('navigation-servie-rouge.html'));
+      ligne(statique.o === undefined && statique.sansObjet.length === 1 && /ni --rendu, ni --instance, ni --fidele-a/.test(statique.sansObjet[0]),
+        'critique · sans --rendu, --instance ni --fidele-a : le juge n\'est pas lancé et le dit SANS OBJET à voix haute, jamais un PASS muet');
+      const avecMaquette = agreger(fx('navigation-servie-rouge.html'), '--fidele-a', maquetteNS);
+      ligne(avecMaquette.fidelite?.verdict === 'PASS' && avecMaquette.o?.verdict === 'FAIL' && avecMaquette.o.ecarts_durs === 4 && avecMaquette.o.avertissements === 1,
+        `critique · le cas réel dans le point d'entrée : --fidele-a rend PASS pour oracle-fidelite-maquette et FAIL pour oracle-navigation-servie (NS1 ×2, NS3 ×2 : 4 écarts durs, NS4 en avertissement) (obtenu fidélité ${avecMaquette.fidelite?.verdict}, navigation ${avecMaquette.o?.verdict}, ${avecMaquette.o?.ecarts_durs} dur(s))`);
+      const fideleVerte = agreger(fx('navigation-servie-verte.html'), '--fidele-a', maquetteNS);
+      ligne(fideleVerte.o?.verdict === 'PASS' && fideleVerte.fidelite?.verdict === 'PASS' && fideleVerte.sansObjet.length === 0,
+        `critique · --fidele-a sur la page fidèle : oracle-navigation-servie PASS aux côtés d'oracle-fidelite-maquette (obtenu ${fideleVerte.o?.verdict ?? 'absent'})`);
+      const admise = agreger(fx('navigation-servie-rouge.html'), '--fidele-a', maquetteNS, '--admettre-entree', 'Mise en service 0/3=badge d\'état voulu par le porteur', '--admettre-entree', 'Statistiques=page neuve voulue par le porteur', '--admettre-entree', 'Journal=lien en attente de sa page, voulu');
+      ligne(admise.o?.verdict === 'PASS' && (admise.o?.findings || []).some(f => f.sev === 'info' && /ADMIS \(--admettre-entree\)/.test(f.msg)),
+        `critique · --admettre-entree traverse le point d'entrée (répétable) : les écarts voulus sont levés et restent écrits (obtenu ${admise.o?.verdict ?? 'absent'})`);
+      const instance = agreger(fx('navigation-servie-verte.html'), '--instance', fx('navigation-servie-rouge.html'));
+      ligne(instance.o?.verdict === 'FAIL' && instance.o.findings.some(f => f.regle === 'NS1') && instance.o.ecarts_durs === 2,
+        `critique · --instance : l'écran servi est jugé lui-même, la page rouge servie rend FAIL (NS1 ×2) même si la page de conception est verte (obtenu ${instance.o?.verdict ?? 'absent'})`);
+      const instanceVerte = agreger(fx('navigation-servie-rouge.html'), '--instance', fx('navigation-servie-verte.html'));
+      ligne(instanceVerte.o?.verdict === 'PASS' && instanceVerte.sansObjet.length === 0,
+        `critique · --instance : l'écran servi sans le badge rend PASS même si la page de conception le porte (obtenu ${instanceVerte.o?.verdict ?? 'absent'})`);
+      const seul = agreger(fx('navigation-servie-rouge.html'), '--oracle', 'navigation-servie', '--fidele-a', maquetteNS);
+      ligne(seul.json?.oracles?.length === 1 && seul.o?.verdict === 'FAIL' && seul.code === 1 && seul.o.findings.some(f => f.regle === 'NS3'),
+        `critique · --oracle navigation-servie joue ce seul juge sur la page rendue, avec la maquette de --fidele-a (obtenu ${seul.json?.oracles?.length} oracle, ${seul.o?.verdict}, exit ${seul.code})`);
+      const seulSans = agreger(path.join(dossierNS, 'sans-navigation.html'), '--oracle', 'navigation-servie');
+      ligne(seulSans.o?.verdict === 'SKIP' && /aucune navigation à juger/.test(seulSans.o?.raison || '') && seulSans.code === 2,
+        `critique · --oracle seul sur une page sans navigation : SKIP exit 2 avec son motif (obtenu ${seulSans.o?.verdict}, exit ${seulSans.code})`);
+      const sonde = agreger(fx('navigation-servie-verte.html'), '--rendu');
+      if ((sonde.json?.oracles || []).some(x => /^render_page/.test(x.oracle) && x.verdict === 'SKIP')) {
+        console.log('  SKIP  critique de bout en bout sous --rendu : outillage de rendu (Python avec playwright) indisponible pour render_page.py factice');
+        sautes.push('oracle-navigation-servie (critique --rendu)');
+      } else {
+        ligne(sonde.o?.verdict === 'PASS' && sonde.sansObjet.length === 0,
+          `critique · --rendu sur la page verte : oracle-navigation-servie est joué et PASS (obtenu ${sonde.o?.verdict ?? 'absent'})`);
+        const r = agreger(fx('navigation-servie-rouge.html'), '--rendu');
+        ligne(r.o?.verdict === 'FAIL' && r.o.findings.some(f => f.regle === 'NS1') && r.o.ecarts_durs === 2,
+          `critique · --rendu sur la page rouge : oracle-navigation-servie FAIL (NS1 ×2) dans l'agrégat — un badge posé entre deux liens de la navigation ne passe plus la critique (obtenu ${r.o?.verdict ?? 'absent'}, ${r.o?.ecarts_durs} écart dur)`);
+        const sansNav = agreger(fx('tokens-verte.html'), '--rendu');
+        ligne(sansNav.o === undefined && sansNav.sansObjet.length === 1 && /aucune navigation à juger/.test(sansNav.sansObjet[0]),
+          'critique · une page sans navigation : SANS OBJET dit, l\'agrégat ne tombe pas en INDÉTERMINÉ pour autant');
+      }
+    } finally {
+      fs.rmSync(dossierNS, { recursive: true, force: true, maxRetries: 5 });
     }
   }
 }

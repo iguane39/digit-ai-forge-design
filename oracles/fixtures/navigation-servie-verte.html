@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fixture verte — oracle-navigation-servie</title>
+<!-- provenance : TF-3043 (retour de Produit-82 du 03/12/2026, RT-123). La page servie fidèle à navigation-servie-maquette.html : le volet porte les
+     quatre pages de la maquette, chacune un lien vers une page (libellés écrits avec d'autres accents et d'autres majuscules : la comparaison les
+     normalise), et le badge d'état « Mise en service 0/3 » est dans l'inspecteur, là où la maquette le met. Y sont aussi : un compteur à côté d'un
+     lien (« Journal 3 », sa décoration), le titre du groupe en <h2>, la page courante en aria-current, et un fil d'Ariane dont la page courante n'est
+     pas un lien (une navigation écartée). Attendu : PASS, exit 0, NS1 à NS5 sans écart. -->
+<style>
+  body { margin: 0; background: #F3F4F6; color: #111827; font-family: sans-serif; }
+  .page { display: flex; min-height: 100vh; }
+  nav.volet { width: 220px; background: #FFFFFF; border-right: 1px solid #E5E7EB; padding: 16px; }
+  nav.volet h2 { font-size: 13px; margin: 0 0 8px; color: #374151; }
+  nav.volet ul { list-style: none; margin: 0; padding: 0; }
+  nav.volet li { display: flex; align-items: center; justify-content: space-between; }
+  nav.volet a { display: block; padding: 8px 10px; color: #1D4ED8; text-decoration: none; }
+  nav.volet .n { font-size: 12px; background: #E5E7EB; border-radius: 10px; padding: 2px 8px; }
+  main { flex: 1; padding: 24px; }
+  nav.fil-ariane { font-size: 13px; margin-bottom: 12px; color: #374151; }
+  table { border-collapse: collapse; background: #FFFFFF; width: 100%; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #E5E7EB; }
+  aside.inspecteur { width: 260px; background: #FFFFFF; border-left: 1px solid #E5E7EB; padding: 16px; }
+  .badge { display: inline-block; padding: 4px 10px; background: #E5E7EB; color: #111827; border-radius: 12px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <nav class="volet" aria-label="Navigation principale">
+    <h2>Pilotage</h2>
+    <ul>
+      <li><a href="/tableau">TABLEAU DE BORD</a></li>
+      <li><a href="/identites" aria-current="page">Identites</a></li>
+      <li><a href="/journal">Journal</a><span class="n">3</span></li>
+      <li><a href="/parametres">Paramètres</a></li>
+    </ul>
+  </nav>
+  <main>
+    <nav class="fil-ariane" aria-label="Fil d'Ariane"><a href="/">Accueil</a> / <span>Identités</span></nav>
+    <h1>Identités</h1>
+    <table>
+      <thead><tr><th>Identité</th><th>Rôle</th></tr></thead>
+      <tbody>
+        <tr><td>Alice Martin</td><td>Lecteur</td></tr>
+        <tr><td>Bruno Lefèvre</td><td>Opérateur</td></tr>
+      </tbody>
+    </table>
+  </main>
+  <aside class="inspecteur" aria-label="Inspecteur">
+    <h2>État du projet</h2>
+    <p class="badge">Mise en service 0/3</p>
+    <p>Étape suivante : ouvrir le tableau de bord.</p>
+  </aside>
+</div>
+</body>
+</html>

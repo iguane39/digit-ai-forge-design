@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fixture rouge — oracle-navigation-servie</title>
+<!-- provenance : TF-3043 (retour de Produit-82 du 03/12/2026, RT-123). LE CAS RÉEL : le badge d'état « Mise en service 0/3 » est une entrée du volet
+     de navigation, un paragraphe posé entre deux liens, alors que navigation-servie-maquette.html le place dans l'inspecteur. La page a les mêmes
+     régions, la même table, les mêmes trois colonnes que la maquette : oracle-fidelite-maquette la juge fidèle, comme ce fut le cas. Défauts, un
+     par règle : NS1 le badge (un texte sans lien) et « Journal » (un lien à href « # ») ; NS3 le badge et « Statistiques » (un lien vers une page que
+     la navigation de la maquette n'a pas) ; NS4 « Paramètres » (une page de la maquette que la navigation servie n'atteint pas). NS5 se joue par une
+     admission au motif trop court dans l'appel du self-test. Attendu : FAIL, exit 1. -->
+<style>
+  body { margin: 0; background: #F3F4F6; color: #111827; font-family: sans-serif; }
+  .page { display: flex; min-height: 100vh; }
+  nav.volet { width: 220px; background: #FFFFFF; border-right: 1px solid #E5E7EB; padding: 16px; }
+  nav.volet h2 { font-size: 13px; margin: 0 0 8px; color: #374151; }
+  nav.volet a { display: block; padding: 8px 10px; color: #1D4ED8; text-decoration: none; }
+  nav.volet p.badge-etat { margin: 4px 10px; padding: 4px 10px; background: #E5E7EB; border-radius: 12px; font-size: 13px; }
+  main { flex: 1; padding: 24px; }
+  table { border-collapse: collapse; background: #FFFFFF; width: 100%; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #E5E7EB; }
+  aside.inspecteur { width: 260px; background: #FFFFFF; border-left: 1px solid #E5E7EB; padding: 16px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <nav class="volet" aria-label="Navigation principale">
+    <h2>Pilotage</h2>
+    <a href="/tableau">Tableau de bord</a>
+    <p class="badge-etat">Mise en service 0/3</p>
+    <a href="/identites">Identités</a>
+    <a href="#">Journal</a>
+    <a href="/statistiques">Statistiques</a>
+  </nav>
+  <main>
+    <h1>Identités</h1>
+    <table>
+      <thead><tr><th>Identité</th><th>Rôle</th></tr></thead>
+      <tbody>
+        <tr><td>Alice Martin</td><td>Lecteur</td></tr>
+        <tr><td>Bruno Lefèvre</td><td>Opérateur</td></tr>
+      </tbody>
+    </table>
+  </main>
+  <aside class="inspecteur" aria-label="Inspecteur">
+    <h2>État du projet</h2>
+    <p>Étape suivante : ouvrir le tableau de bord.</p>
+  </aside>
+</div>
+</body>
+</html>

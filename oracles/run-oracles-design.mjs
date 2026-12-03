@@ -97,6 +97,15 @@
 // Il se joue sur la page rendue par --rendu et sur chaque --instance ; sans l'un ni l'autre, ou sans ligne ni carte à deux contrôles, il est dit
 // SANS OBJET à voix haute. `--oracle effets-controles` le joue seul.
 //
+// TF-3043 — oracle-navigation-servie (NS1–NS5) : la LISTE des entrées d'une navigation servie (nav, [role="navigation"], aside de navigation) est lue sur
+// la page rendue ou l'instance servie. NS1 : une entrée qui n'est pas un lien vers une page (texte, badge, <a> sans href, à href vide ou « # ») est un
+// échec ; NS2 : une action (bouton) dans la navigation est un avertissement. Avec --fidele-a <maquette.html[#ecran]>, la liste des libellés d'entrées servis
+// est comparée à celle de la maquette : NS3, une entrée servie absente de la maquette, est un échec ; NS4, une entrée de la maquette absente du servi, un
+// avertissement. `--admettre-entree "<libellé>=<motif>"` (répétable) déclare un écart voulu. Il se joue sur la page rendue par --rendu, sur chaque --instance
+// servie, sur la page d'une comparaison à la maquette (--fidele-a), ou seul (--oracle navigation-servie) ; sinon, ou sans navigation reconnue, il est dit
+// SANS OBJET à voix haute. Le fait : un badge d'état « Mise en service 0/3 » a vécu 7 jours comme entrée du volet de navigation d'une page reprise d'une
+// maquette qui le plaçait dans l'inspecteur ; render_page, oracle-exploitabilite et la comparaison des 6 écrans à la maquette étaient au vert.
+//
 // TF-2957 — chaque enfant du lanceur (oracles, render_page.py, oracle-a11y.py) est BORNÉ (lib/lancer-borne.mjs) : 240 s sans verdict complet
 // (FORGE_DESIGN_DELAI_S) rendent SKIP motivé, et un enfant dont le verdict est écrit en entier mais qui ne rend pas la main sous 10 s
 // (FORGE_DESIGN_GRACE_S) est arrêté AVEC ses navigateurs, son verdict lu tel qu'écrit et l'arrêt dit au non_juge. Jamais un PASS par défaut.
@@ -138,7 +147,7 @@ const args = process.argv.slice(2);
 // TF-2901 : les options à valeur du mode --site et de la comparaison à la composition ; leur valeur n'est pas la cible.
 // TF-2910 : et celles de la comparaison à la charte de l'application.
 // TF-2890 : et celles de la fidélité à la maquette dont la page se réclame.
-const OPTIONS_SITE_ET_COMPOSITION = ['--site', '--pages-max', '--composition', '--classes-libres', '--charte', '--dispense-charte', '--dispenser-charte', '--fidele-a', '--admettre-ecart', '--largeurs-fidelite'];
+const OPTIONS_SITE_ET_COMPOSITION = ['--site', '--pages-max', '--composition', '--classes-libres', '--charte', '--dispense-charte', '--dispenser-charte', '--fidele-a', '--admettre-ecart', '--largeurs-fidelite', '--admettre-entree'];
 const jsonOnly = args.includes('--json-only');
 const rendu = args.includes('--rendu');
 const etatsVisibilite = args.includes('--etats-visibilite');
@@ -573,7 +582,7 @@ if (args.includes('--site')) {
   // Les options qui valent pour chaque page : celles que le point d'entrée comprend déjà, passées telles quelles.
   const OPTIONS_SEULES = ['--rendu', '--mobile', '--maquette', '--etats-visibilite', '--fluidite', '--accepter-certificat-local'];
   const OPTIONS_VALEUR = ['--tokens', '--type-page', '--etat-connexion', '--valeurs-derivees', '--racine', '--visibilite-selecteur', '--classes-libres', '--dispense-charte'];
-  const OPTIONS_REPETEES = ['--composition', '--charte', '--dispenser-charte'];
+  const OPTIONS_REPETEES = ['--composition', '--charte', '--dispenser-charte', '--admettre-entree'];
   const passe = [
     ...args.filter(a => OPTIONS_SEULES.includes(a)),
     ...OPTIONS_VALEUR.flatMap(o => (opt(o) ? [o, opt(o)] : [])),
@@ -776,7 +785,7 @@ function passeFichier(fichier, { muet = false } = {}) {
   if (seul) {
     // TF-2043 : l'oracle de valeur affichée se joue HORS de cette passe (voir plus bas) — sur la copie
     // sans socle, dans le dossier temporaire, il ne retrouverait pas la déclaration voisine de la page.
-    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series' || seul === 'effets-controles') return [];
+    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series' || seul === 'effets-controles' || seul === 'navigation-servie') return [];
     const script = `oracle-${seul}.mjs`;
     const avecTokens = ['oracle-tokens.mjs', 'oracle-declencheurs.mjs', 'oracle-surcouche.mjs', 'oracle-perceptibilite.mjs'].includes(script);
     return [lancer(script, avecTokens && opt('--tokens') ? [fichier, '--tokens', opt('--tokens')] : [fichier])];
@@ -1141,6 +1150,36 @@ if (!seul || seul === 'effets-controles') {
   } else {
     sansObjet.push('oracle-effets-controles : SANS OBJET — ni --rendu ni --instance : l\'effet des contrôles d\'une ligne ou d\'une carte se lit sur la page rendue (formulaires, valeur choisie d\'un sélecteur, liens, attributs déclaratifs), '
       + 'jamais sur le fichier ; deux contrôles d\'une même ligne qui mènent au même effet n\'ont pas été cherchés (ajouter --rendu ou --instance <url>)');
+  }
+}
+
+// ── TF-3043 · la navigation servie : des liens vers des pages, et la liste de la maquette ──
+// Le 03/12/2026, un badge d'état inerte (« Mise en service 0/3 ») a vécu 7 jours comme entrée du volet de navigation d'une page reprise d'une maquette, entre
+// deux liens ; la maquette le plaçait dans l'inspecteur. render_page, oracle-exploitabilite et la comparaison des 6 écrans à la maquette étaient au vert :
+// aucun juge ne lisait la LISTE des entrées d'une navigation. Elle se lit sur la page RENDUE (une navigation bâtie par script n'est pas dans le fichier) : sur
+// la page rendue par --rendu, sur chaque --instance servie, sur la page qu'une comparaison à la maquette (--fidele-a) juge, ou seul (--oracle navigation-servie).
+// Hors de la passe du socle, comme l'exploitabilité : un navigateur, pas un fichier. --fidele-a fournit la maquette dont la liste est comparée ; sans elle, la
+// comparaison n'a pas lieu et le non_juge le dit. Sans rendu, instance ni maquette, ou sans navigation reconnue, il est dit SANS OBJET à voix haute.
+if (!seul || seul === 'navigation-servie') {
+  const maquetteNav = opt('--fidele-a');
+  const cibleNav = instances.length ? instances : (rendu || seul || maquetteNav ? [fichierJuge] : []);
+  if (cibleNav.length) {
+    const r = lancer('oracle-navigation-servie.mjs', [...cibleNav,
+      ...(maquetteNav ? ['--maquette', maquetteNav] : []),
+      ...args.flatMap((a, i) => (a === '--admettre-entree' && args[i + 1] ? ['--admettre-entree', args[i + 1]] : [])),
+      ...(etatConnexion && instances.length ? ['--etat-connexion', etatConnexion] : []), ...(certificatLocal ? ['--accepter-certificat-local'] : []),
+      ...(instances.length ? optStatut : [])]);
+    const sansNavigation = (r.non_juge || []).find(n => /^aucune navigation à juger/.test(n));
+    if (r.verdict === 'SKIP' && !r.raison && sansNavigation) {
+      if (!seul) sansObjet.push(`oracle-navigation-servie : SANS OBJET — ${sansNavigation}`);
+      else resultats.push(citerLaCible({ ...r, raison: sansNavigation }));
+    } else {
+      if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.non_juge || []).slice(-1)[0] || 'non jugé';
+      resultats.push(citerLaCible(r));
+    }
+  } else {
+    sansObjet.push('oracle-navigation-servie : SANS OBJET — ni --rendu, ni --instance, ni --fidele-a : la liste des entrées d\'une navigation se lit sur la page rendue (un texte ou un badge posé entre deux liens, un lien sans adresse), '
+      + 'jamais sur le fichier ; les entrées de la navigation n\'ont pas été jugées (ajouter --rendu ou --instance <url>, et --fidele-a <maquette> pour les comparer à la maquette)');
   }
 }
 
