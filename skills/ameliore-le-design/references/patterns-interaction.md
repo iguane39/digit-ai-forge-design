@@ -42,6 +42,15 @@ et la critique étaient au vert, le porteur l'a vu à la première capture. Cont
 `oracle-effets-controles` (EC1–EC2), joué par `run-oracles-design.mjs <page> --instance <url>`
 ou `--rendu`.
 
+**Une navigation ne porte que des liens vers des pages** (TF-3043). Chaque entrée d'un `<nav>`, d'un
+`[role="navigation"]` ou d'un volet de navigation est un lien (`<a href>`) vers une page ; un état, un compteur
+ou un badge (« Mise en service 0/3 ») se pose dans l'en-tête, l'inspecteur ou le contenu, là où la maquette le place,
+jamais entre deux liens du volet. Un titre de groupe est un titre (`h2`, `h3`) ou le premier élément d'un groupe de
+liens. Une page reprise d'une maquette garde la liste d'entrées de la navigation de sa maquette, libellé pour libellé.
+Le fait : le 03/12/2026, un badge d'état inerte a vécu 7 jours comme entrée du volet de navigation d'une page
+reprise d'une maquette qui le plaçait dans l'inspecteur ; le porteur l'a vu à l'œil. Contrôle exécutable :
+`oracle-navigation-servie` (NS1–NS5), joué par `run-oracles-design.mjs <page> --fidele-a <maquette.html#ecran>`.
+
 **Un seul CTA visible par écran** (RD-6 : renvoi de design 6, 2ᵉ inspection utilisateur
 du premier produit —
 rendre des doublons *fonctionnels* ne suffit pas, l'utilisateur les a re-signalés après le

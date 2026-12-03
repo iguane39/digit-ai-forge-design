@@ -63,6 +63,17 @@ déclare — jamais de conformité jugée sans référentiel.
    `--rendu`, et son champ `registre` est joint au rapport. *Mesure qui l'impose* : le 02/12/2026, un sélecteur de rôle posé sur
    chaque ligne d'une page de gestion des identités doublait le bouton « Accorder Opérateur » de la même ligne ; 3 parcours e2e,
    2 tests ciblés et la critique étaient au vert, le porteur l'a vu à la première capture.
+   **La navigation servie** (TF-3043) : `oracle-navigation-servie` (NS1–NS5) lit la liste des entrées de chaque navigation
+   de la page rendue (`nav`, `[role="navigation"]`, `aside` de navigation), refuse toute entrée qui n'est pas un lien vers une page
+   (un texte ou un badge posé entre deux liens, un `<a>` sans href, à href vide ou « # » : NS1) et, avec `--fidele-a <maquette>`,
+   compare la liste des libellés servis à celle de la maquette (NS3 une entrée servie que la maquette n'a pas, NS4 une entrée de la
+   maquette absente). Il se joue par `run-oracles-design.mjs <page> --fidele-a <maquette.html#ecran>` (la même option que la fidélité à
+   la maquette), ou `--instance <url>` / `--rendu` pour la seule nature des entrées ; son champ `registre` (la liste lue) est joint au
+   rapport. Un écart voulu se déclare (`--admettre-entree "<libellé>=<motif>"`), il reste écrit. *Mesure qui l'impose* : le 03/12/2026,
+   un badge d'état « Mise en service 0/3 » a vécu 7 jours comme entrée du volet de navigation d'une page reprise d'une maquette qui le
+   plaçait dans l'inspecteur, entre deux liens ; `render_page`, `oracle-exploitabilite` et la comparaison des 6 écrans à la maquette
+   étaient au vert, le porteur l'a vu à l'œil. La fidélité à la maquette compte des régions (une navigation vaut 1) : ce juge lit ce
+   que la navigation contient.
 4. **Rendu réel** : `run-oracles-design.mjs <page> --rendu --tokens <tokens-reference>` sur les
    pages clés du produit (ou `render_page.py` contre l'instance servie), **deux thèmes**, tous
    breakpoints — V1 débordements, V2 contraste, V4 chevauchements, a11y. Une page qui porte des éléments
