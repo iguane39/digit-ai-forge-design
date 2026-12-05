@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Fixture verte — oracle-motion R11, cycle court porté par une propriété personnalisée (TF-2810)</title>
+<style>
+  /* Même construction que la rouge, cycle de 3 s : sous les 5 s, aucune pause n'est due. */
+  :root { --cycle-phase: 3s; }
+  @keyframes derive { to { transform: translateX(-9px); } }
+  .derive { animation: derive var(--cycle-phase) linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .derive { animation: none; } }
+</style>
+</head>
+<body>
+  <h1>Boucle de 3 s portée par --cycle-phase</h1>
+  <div class="derive">décor</div>
+</body>
+</html>

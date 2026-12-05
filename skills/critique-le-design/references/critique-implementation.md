@@ -76,7 +76,11 @@ déclare — jamais de conformité jugée sans référentiel.
    que la navigation contient.
 4. **Rendu réel** : `run-oracles-design.mjs <page> --rendu --tokens <tokens-reference>` sur les
    pages clés du produit (ou `render_page.py` contre l'instance servie), **deux thèmes**, tous
-   breakpoints — V1 débordements, V2 contraste, V4 chevauchements, a11y. Une page qui porte des éléments
+   breakpoints — V1 débordements, V2 contraste, V4 chevauchements, a11y. **Une page d'application se joue avec
+   `--instance <url servie>` dès cette commande (TF-3006)** : sans elle, la passe va à son terme puis échoue en X7
+   (`oracle-exploitabilite`) ; le point d'entrée le dit avant la passe (stderr hors `--json-only`), mais une passe en
+   `--json-only` ne l'avertit pas. *Mesure qui l'impose* : le 01/12/2026, une passe de contrôles d'écran sur 18 écrans
+   d'application a été jouée sans `--instance` et perdue (RT-110 de Produit-82). Une page qui porte des éléments
    repliés (`<details>`, lignes de détail, panneau de filtre, recherche) est rendue **aussi ouverte** par la
    même commande (TF-2918) : les passes `render_page(…, états ouverts)` jugent l'inspecteur ou le panneau ouvert,
    plus besoin d'appeler `render_page.py --etats-ouverts` à part ; un `<dialog>` ou un `aria-expanded="false"`

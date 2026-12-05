@@ -1,0 +1,20 @@
+/* TF-2811 — jumelle rouge de bascule-feuille-liee-jetons.css : le jeton --green-line est défini en clair
+   et ABSENT du thème sombre (palette non dérivée). Le défaut vit dans la feuille liée : seul un oracle qui
+   la lit peut le voir. */
+:root {
+  --dur-rapide: 150ms;
+  --blue: #2563EB;
+  --bg: #FAFBFF;
+  --surface: #FFFFFF;
+  --ink: #0F172A;
+  --muted: #64748B;
+  --line: #E6EAF2;
+  --green: #15803D; --green-fill: #F2FCF5; --green-line: #CFEEDD;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0B1220; --surface: #121B2E;
+  --ink: #EEF2F8; --muted: #A9B4C4; --line: #263248;
+  --blue: #7DA2F5;
+  --green: #7BE0A0; --green-fill: #0F2A1B;
+}

@@ -47,11 +47,21 @@
 //     coprésence (écouteur sur CE bouton + mutation data-theme quelque part dans le JS
 //     inline), pas un suivi de flux d'exécution complet.
 //
+// TF-2811 (constat du 14/11/2026, factory-digit-ai-fr) — LA PALETTE VIT PARFOIS DANS UNE FEUILLE LIÉE. B-T4 déclarait « palette sombre
+// absente » sur une page dont le bloc [data-theme=dark] était dans le fichier de jetons (`--tokens tokens-b.css`, ligne 201), et le faux
+// bloquant poussait à recopier les jetons dans chaque page. L'oracle lit maintenant le fichier `--tokens` et chaque feuille LOCALE liée
+// par <link rel="stylesheet"> (lib/feuilles-liees.mjs) avant de juger B-T4. Une feuille locale qu'il ne retrouve pas rend la preuve
+// d'absence impossible : « palette sombre absente » devient alors NON_MESURE (avertissement, verdict SKIP exit 2), jamais un bloquant
+// ni un PASS. Une feuille d'un hôte tiers n'est jamais lue (aucun accès réseau) ; elle est dite au non_juge et ne suspend rien.
+//
 // Contrat : JSON {oracle,domaine,artefact,verdict,findings[],non_juge[]} · exit 0/1/2.
-// Usage : node oracle-bascule.mjs <fichier.html> [--json-only]
+// Usage : node oracle-bascule.mjs <fichier.html> [--tokens jetons.css] [--dossier-base <dossier>] [--json-only]
+//   --dossier-base : le dossier de la page d'origine, quand le fichier jugé en est une copie (le lanceur) — les feuilles liées s'y résolvent.
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { parse as parseHtml, elements, css, cssRulesDeep } from './lib/html.mjs';
+import { feuillesLiees } from './lib/feuilles-liees.mjs';
 import { findColors } from './lib/color.mjs';
 import { plageDeRegles } from './lib/regles-jouees.mjs';
 // TF-2287 — les règles que l'oracle JOUE, déclarées UNE fois ; la plage citée à la sortie en dérive, jamais écrite en dur.
@@ -61,7 +71,10 @@ const PLAGE_JOUEE = plageDeRegles(REGLES_JOUEES);
 
 const DOM = 'Bascule sombre : présence, câblage, dérivation';
 const args = process.argv.slice(2);
-const file = args.find(a => !a.startsWith('--'));
+const valeurDe = nom => (args.includes(nom) ? args[args.indexOf(nom) + 1] : null);
+const tokensArg = valeurDe('--tokens');
+const dossierBase = valeurDe('--dossier-base');
+const file = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--tokens' && args[i - 1] !== '--dossier-base');
 const jsonOnly = args.includes('--json-only');
 
 const NON_JUGE = [
@@ -74,12 +87,15 @@ const NON_JUGE = [
 
 const F = [];
 const add = (sev, regle, msg, where) => F.push({ sev, regle, msg, where });
+// TF-2811 : une absence que l'oracle ne peut pas prouver (feuille locale non lue) n'est ni un bloquant ni un PASS — le verdict est SKIP.
+let nonMesure = false;
+let feuillesLues = [];
 
 // TF-2535 — « sans écart » dit qu'un jugement a eu lieu : un SKIP n'a rien jugé, il ne rend jamais cette ligne.
 function sortir(verdict, code) {
   process.stdout.write(JSON.stringify({
     oracle: 'oracle-bascule', domaine: DOM, artefact: file || null,
-    verdict, findings: F.length || verdict === 'SKIP' ? F : [{ sev: 'info', regle: '—', msg: `${PLAGE_JOUEE} sans écart`, where: file }],
+    verdict, findings: F.length || verdict === 'SKIP' ? F : [{ sev: 'info', regle: '—', msg: `${PLAGE_JOUEE} sans écart${feuillesLues.length ? ` (feuilles liées lues : ${feuillesLues.join(', ')})` : ''}`, where: file }],
     non_juge: NON_JUGE,
   }, null, jsonOnly ? 0 : 2));
   process.exit(code);
@@ -90,6 +106,19 @@ if (!/\.html?$/i.test(file)) sortir('SKIP', 2);
 
 const html = fs.readFileSync(file, 'utf8');
 const root = parseHtml(html);
+
+// TF-2811 — le CSS que la page applique : ses blocs <style>, le fichier --tokens, et les feuilles locales qu'elle lie.
+const liees = feuillesLiees(html, root, { dossier: dossierBase ? path.resolve(dossierBase) : path.dirname(path.resolve(file)) });
+const tokensLu = !!tokensArg && fs.existsSync(tokensArg);
+const cssComplet = ((tokensLu ? fs.readFileSync(tokensArg, 'utf8') : '') + '\n' + css(html, root) + '\n' + liees.css).replace(/\/\*[\s\S]*?\*\//g, ' ');
+// Une feuille locale introuvable ou illisible : ce qu'elle porte n'a pas été lu, une ABSENCE ne se prouve donc pas (B-T4).
+feuillesLues = liees.lues.map(x => x.ref);
+const nonLuesLocales = liees.non_lues.filter(x => /introuvable|illisible/.test(x.raison));
+const nonLuesTierces = liees.non_lues.filter(x => !nonLuesLocales.includes(x));
+if (tokensArg && !tokensLu) NON_JUGE.push(`--tokens ${tokensArg} : fichier introuvable, jetons non lus`);
+if (nonLuesLocales.length) NON_JUGE.push(`NON_MESURE : feuille(s) liée(s) locale(s) non lue(s) — ${nonLuesLocales.map(x => `${x.ref} (${x.raison})`).join(' ; ')} : ce qu'elles portent (palette sombre, jetons) n'a pas été jugé, l'absence d'une palette ne se prouve pas sans elles`);
+if (nonLuesTierces.length) NON_JUGE.push(`feuille(s) liée(s) d'un hôte tiers non lue(s) (aucun accès réseau) : ${nonLuesTierces.map(x => x.ref).join(', ')}`);
+if (liees.imports.length) NON_JUGE.push(`@import non suivi dans la feuille liée ${liees.imports.join(', ')} : les jetons qu'elle importe ne sont pas lus`);
 
 // ── B-T1 · bouton présent, en zone d'en-tête ────────────────────────────────
 function classesDe(el) {
@@ -122,8 +151,7 @@ function enZoneEntete(el) {
 // mute data-theme. Dès qu'un seul de ces signes existe, les quatre règles redeviennent dures :
 // une bascule à moitié posée reste le défaut qu'elle était.
 const sombreDeclare = (() => {
-  const texteCss = css(html, root).replace(/\/\*[\s\S]*?\*\//g, ' ');
-  return cssRulesDeep(texteCss).some(r =>
+  return cssRulesDeep(cssComplet).some(r =>
     /:root|\[data-theme|^html(\.|:)|\.theme-/i.test(r.selector)
     && !r.atRules.some(a => /prefers-color-scheme\s*:\s*dark/i.test(a)) && /dark/i.test(r.selector)
     && /--[\w-]+\s*:/.test(r.body));
@@ -406,8 +434,7 @@ if (!A_ECRITURE && !A_LECTURE && (ecriture.opaque || lecture.opaque)) {
 }
 
 // ── B-T4 · palette sombre dérivée des tokens clairs ─────────────────────────
-const cssText = css(html, root).replace(/\/\*[\s\S]*?\*\//g, ' ');
-const regles = cssRulesDeep(cssText);
+const regles = cssRulesDeep(cssComplet);
 const estBlocToken = r => /:root|\[data-theme|^html(\.|:)|\.theme-/i.test(r.selector);
 // R-30 du pilot (clair par défaut strict, TF-0158) : la palette sombre se déclare sous
 // [data-theme="dark"] ; un bloc @media (prefers-color-scheme: dark) n'en est pas une (check_html G1
@@ -427,7 +454,10 @@ for (const r of regles) {
 if (regles.some(estAutoSombre) || /matchMedia\s*\(\s*['"][^'"]*prefers-color-scheme/.test(texteScripts)) {
   add('avertissement', 'B-T4', 'auto-sombre hérité de l’OS (@media ou matchMedia prefers-color-scheme) : R-30 le retire (clair par défaut strict, le sombre est un choix du lecteur) et check_html G1 le refuse — palette sous :root[data-theme="dark"], initialisation « choix stocké, sinon light »', 'CSS / JS inline');
 }
-if (tokensSombres.size === 0) {
+if (tokensSombres.size === 0 && nonLuesLocales.length) {
+  add('avertissement', 'B-T4', `NON_MESURE : aucun bloc de thème sombre trouvé, mais ${nonLuesLocales.length} feuille(s) liée(s) locale(s) n'a/ont pas pu être lue(s) (${nonLuesLocales.map(x => x.ref).join(', ')}) : la palette sombre peut y vivre, son absence n'est pas prouvée`, file);
+  nonMesure = true;
+} else if (tokensSombres.size === 0) {
   add('bloquant', 'B-T4', 'aucun bloc de thème sombre détecté sous [data-theme="dark"] (un @media (prefers-color-scheme: dark) n’en tient pas lieu, R-30) : palette sombre absente', file);
 } else {
   for (const [k, v] of tokensClairs) {
@@ -448,7 +478,8 @@ conclure();
 function conclure() {
 F.sort((a, b) => ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[a.sev] - ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[b.sev]);
 const durs = F.filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
-if (!jsonOnly) process.stderr.write(durs.length ? `FAIL — ${durs.length} écart(s) dur(s)\n` : `PASS — ${PLAGE_JOUEE} sans écart\n`);
+if (!jsonOnly) process.stderr.write(durs.length ? `FAIL — ${durs.length} écart(s) dur(s)\n` : nonMesure ? 'SKIP — NON_MESURE : feuille liée locale non lue\n' : `PASS — ${PLAGE_JOUEE} sans écart\n`);
 if (durs.length) sortir('FAIL', 1);
+if (nonMesure) sortir('SKIP', 2);
 sortir('PASS', 0);
 }

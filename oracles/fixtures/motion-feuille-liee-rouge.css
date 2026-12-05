@@ -1,0 +1,6 @@
+/* TF-2810 — jumelle rouge de motion-feuille-liee-verte.css : le mouvement hors bornes vit dans la feuille LIÉE.
+   Une transition de 500 ms (R4), une transition « all » (R1), pas de révocation reduced-motion (R10).
+   Seul un oracle qui suit le <link> peut le voir. */
+.card { transition: all 500ms ease-out; }
+.modal { opacity: 0; transition: opacity 400ms ease-out; }
+.modal.ouverte { opacity: 1; }

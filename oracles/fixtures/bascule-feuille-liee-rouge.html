@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<script>
+(function () {
+  var stocke = localStorage.getItem('digitai-theme');
+  document.documentElement.setAttribute('data-theme', stocke || 'light');
+})();
+</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fixture rouge — oracle-bascule, palette non dérivée dans une feuille liée (TF-2811, rouge)</title>
+  <!-- Les jetons clairs ET sombres vivent dans la feuille liée : la page n'en porte aucun. -->
+  <link rel="stylesheet" href="bascule-feuille-liee-rouge-jetons.css">
+  <style>
+    body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.55;
+      transition: background-color var(--dur-rapide), color var(--dur-rapide); }
+    .theme-toggle { border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+      border-radius: 999px; width: 36px; height: 36px; cursor: pointer; }
+    .card { background: var(--surface); border: 1px solid var(--line); padding: 20px 24px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="doc">
+    <h1>Palette non dérivée dans une feuille liée</h1>
+    <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Bascule thème sombre" aria-pressed="false">☾</button>
+  </header>
+  <main>
+    <div class="card"><p>La page ne recopie aucun jeton : la feuille liée les porte.</p></div>
+  </main>
+  <script>
+    (function () {
+      var bouton = document.getElementById('theme-toggle');
+      var racine = document.documentElement;
+      function appliquer(theme) {
+        racine.setAttribute('data-theme', theme);
+        localStorage.setItem('digitai-theme', theme);
+        bouton.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+      }
+      bouton.addEventListener('click', function () {
+        appliquer(racine.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+      });
+    })();
+  </script>
+</body>
+</html>

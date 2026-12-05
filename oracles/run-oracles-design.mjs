@@ -106,6 +106,11 @@
 // SANS OBJET à voix haute. Le fait : un badge d'état « Mise en service 0/3 » a vécu 7 jours comme entrée du volet de navigation d'une page reprise d'une
 // maquette qui le plaçait dans l'inspecteur ; render_page, oracle-exploitabilite et la comparaison des 6 écrans à la maquette étaient au vert.
 //
+// TF-2818 — chaque verdict porte `version_oracles` : le sha (10 caractères) du commit du dépôt de la forge qui l'a rendu, `modifie` (le dossier
+// oracles/ diffère de ce commit), la date du commit. Hors dépôt git (copie installée) le sha est null et la source le dit. `--comparer-a <verdict.json>`
+// joint `comparaison` au verdict : les juges dont le verdict a bougé depuis le précédent (PASS → SANS OBJET compris), et si les oracles ont changé entre
+// les deux, les commits d'oracles qui les séparent. Sans cela, deux verdicts sur la même page ne se comparaient pas (14/11/2026, oracle-saisie).
+//
 // TF-2957 — chaque enfant du lanceur (oracles, render_page.py, oracle-a11y.py) est BORNÉ (lib/lancer-borne.mjs) : 240 s sans verdict complet
 // (FORGE_DESIGN_DELAI_S) rendent SKIP motivé, et un enfant dont le verdict est écrit en entier mais qui ne rend pas la main sous 10 s
 // (FORGE_DESIGN_GRACE_S) est arrêté AVEC ses navigateurs, son verdict lu tel qu'écrit et l'arrêt dit au non_juge. Jamais un PASS par défaut.
@@ -142,6 +147,9 @@ import { capturesManquantes } from './lib/captures.mjs';
 import { elementsRepliables } from './lib/etats-ouverts.mjs';
 import { releverSite, departAcceptable } from './lib/site-servi.mjs';
 import { lancerBorne, direArret, delaiBorne } from './lib/lancer-borne.mjs';
+import { parse as parseHtml } from './lib/html.mjs';
+import { feuillesLiees } from './lib/feuilles-liees.mjs';
+import { versionDesOracles, comparerVerdicts } from './lib/version-oracles.mjs';
 
 const args = process.argv.slice(2);
 // TF-2901 : les options à valeur du mode --site et de la comparaison à la composition ; leur valeur n'est pas la cible.
@@ -164,7 +172,7 @@ const cible = args.find(a => !a.startsWith('--') && args[args.indexOf(a) - 1] !=
   && args[args.indexOf(a) - 1] !== '--etat-connexion' && args[args.indexOf(a) - 1] !== '--valeurs-derivees'
   && args[args.indexOf(a) - 1] !== '--type-page' && args[args.indexOf(a) - 1] !== '--origine'
   && args[args.indexOf(a) - 1] !== '--seuil-mm' && args[args.indexOf(a) - 1] !== '--pages-libres' && args[args.indexOf(a) - 1] !== '--statut-attendu'
-  && args[args.indexOf(a) - 1] !== '--minimum' && args[args.indexOf(a) - 1] !== '--visibilite-selecteur'
+  && args[args.indexOf(a) - 1] !== '--minimum' && args[args.indexOf(a) - 1] !== '--visibilite-selecteur' && args[args.indexOf(a) - 1] !== '--comparer-a'
   && !OPTIONS_SITE_ET_COMPOSITION.includes(args[args.indexOf(a) - 1]));
 // TF-1687 — les instances alimentées, une par --instance (URL ou page rendue au volume réel).
 const instances = args.filter((a, i) => args[i - 1] === '--instance');
@@ -220,6 +228,7 @@ let autonomieDite = null;
 let siteDit = null;
 
 function sortir(verdict, resultats, nonJuge, code) {
+  const version = versionDesOracles(RACINE);
   // TF-1241 — la forme d'ENTRÉE du lanceur général, pour un seul juge. Le verdict et le code sont
   // ceux du juge APRÈS imputation au socle ; les constats mis au compte du socle ne sont pas
   // effacés, ils partent dans `socle_exempte`, et le non_juge dit pourquoi.
@@ -229,13 +238,16 @@ function sortir(verdict, resultats, nonJuge, code) {
     process.stdout.write(JSON.stringify({
       oracle: r.oracle || `oracle-${seul}`, domaine: r.domaine || null,
       artefact: cible || null, verdict: v, findings: r.findings || [], non_juge: nonJuge,
+      version_oracles: version,
       ...(socleExempte ? { socle_exempte: socleExempte } : {}),
       emprunte: 'run-oracles-design --oracle (passe d\'imputation au socle, TF-0830 / TF-1241)',
     }));
     process.exit(v === 'FAIL' ? 1 : v === 'PASS' ? 0 : 2);
   }
-  process.stdout.write(JSON.stringify({
+  const sortie = {
     orchestrateur: 'run-oracles-design', racine: RACINE, artefact: cible || opt('--corpus') || opt('--site') || null,
+    // TF-2818 : la version des oracles qui ont rendu ce verdict, pour que deux verdicts sur la même page se comparent.
+    version_oracles: version,
     // La grille est DITE, pas seulement passée à render_page.py : un lecteur du JSON
     // doit pouvoir constater à quelles largeurs le verdict a été rendu (TF-1066).
     grille_rendu: {
@@ -248,7 +260,21 @@ function sortir(verdict, resultats, nonJuge, code) {
     // TF-2050 : le total des faits commerciaux « à faire confirmer », pour que l'agrégat le porte lui-même.
     a_faire_confirmer: resultats.reduce((n, r) => n + (r.a_confirmer || 0), 0),
     ...(socleExempte ? { socle_exempte: socleExempte } : {}),
-  }, null, jsonOnly ? 0 : 2));
+  };
+  // TF-2818 : --comparer-a <verdict.json> joint la comparaison au verdict précédent (oracles changés, juges dont le verdict a bougé).
+  const precedent = opt('--comparer-a');
+  if (precedent) {
+    let lu = null; let erreur = null;
+    // trim() retire aussi une marque d'ordre des octets en tête (U+FEFF), qu'une redirection PowerShell écrit.
+    try { lu = JSON.parse(fs.readFileSync(precedent, 'utf8').trim()); } catch (e) { erreur = String((e && e.message) || e).split('\n')[0]; }
+    sortie.comparaison = lu ? comparerVerdicts(lu, sortie, RACINE) : { comparable: false, lecture: `--comparer-a ${precedent} : verdict précédent illisible (${erreur})` };
+    if (!jsonOnly) {
+      const bouges = (sortie.comparaison.changements || []).map(c => `    ${c.oracle} : ${c.avant} → ${c.apres}\n`).join('');
+      process.stderr.write(`  comparaison au verdict précédent : ${sortie.comparaison.lecture}\n${bouges}`);
+    }
+  }
+  if (!jsonOnly) process.stderr.write(`  oracles ${version.sha ? `${version.sha}${version.modifie ? ' (modifiés, non commités)' : ''}` : 'version non lisible'}\n`);
+  process.stdout.write(JSON.stringify(sortie, null, jsonOnly ? 0 : 2));
   process.exit(code);
 }
 
@@ -730,6 +756,14 @@ const typePage = typerPage(html, args);
 if (typePage.valeur_inconnue !== undefined) {
   sortir('SKIP', [], [`--type-page « ${typePage.valeur_inconnue} » inconnu : application ou editoriale`], 2);
 }
+// TF-3006 (RT-110 du 01/12/2026) — sans --instance, X7 fait échouer toute page d'APPLICATION, et le refus ne se lisait qu'au bout de la passe
+// (rendu compris) : 18 écrans jugés pour rien. Le remède se dit AVANT la passe, nommé : l'instance servie pour une critique d'implémentation,
+// --maquette pour une maquette, --type-page editoriale pour une page éditoriale. Même condition que X7 plus bas ; JSON seul : le constat X7 le porte.
+if (!jsonOnly && !seul && typePage.type === 'application' && !instances.length && !maquette) {
+  process.stderr.write(`\n  ATTENTION — page d'application (${typePage.source}) jouée sans --instance : oracle-exploitabilite échouera en X7 au bout de cette passe. `
+    + 'Avant de la lancer : --instance <url servie|page rendue au volume réel> [--etat-connexion etat.json] pour une critique d\'implémentation, '
+    + '--maquette pour une maquette, --type-page editoriale pour une page éditoriale.\n');
+}
 const aDesImages = /<img\b|<source\b[^>]*srcset/i.test(html);
 // TF-0736/TF-0739 et TF-0707/TF-0708 : deux domaines qui n'existaient nulle part avant les
 // retours Produit-12. Détection par contenu, jamais imposée — une page sans champ de saisie
@@ -772,6 +806,14 @@ const aUneAnimationWebgl = /getContext\s*\(\s*['"](?:experimental-)?webgl2?['"]|
 // quality-oracles consulte aussi (par oracle-mobile --si-cible-mobile) — une portée, deux juges.
 const estMobile = estCibleMobile(html, args);
 
+// TF-2810, TF-2811 (constats du 14/11/2026) — oracle-motion et oracle-bascule SUIVENT les feuilles locales liées par <link rel="stylesheet">
+// (lib/feuilles-liees.mjs) ; le fichier jugé peut être une copie temporaire (sans socle), dont le dossier n'est pas celui de la page : le
+// dossier de la page d'origine leur est passé. Les autres juges de feuille lisent la page sans ses feuilles liées : c'est dit au non_juge.
+const SUIT_LES_FEUILLES = ['oracle-motion.mjs', 'oracle-bascule.mjs'];
+const dossierDeLaPage = path.dirname(path.resolve(cible));
+const baseDesFeuilles = ['--dossier-base', dossierDeLaPage];
+const feuillesLieesLues = feuillesLiees(html, parseHtml(html), { dossier: dossierDeLaPage }).lues;
+
 const sansObjet = [];
 // TF-2888 : les juges applicables à la page mais suspendus faute d'une ressource, nommés au constat unique.
 const nonJoues = new Set();
@@ -787,8 +829,8 @@ function passeFichier(fichier, { muet = false } = {}) {
     // sans socle, dans le dossier temporaire, il ne retrouverait pas la déclaration voisine de la page.
     if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series' || seul === 'effets-controles' || seul === 'navigation-servie') return [];
     const script = `oracle-${seul}.mjs`;
-    const avecTokens = ['oracle-tokens.mjs', 'oracle-declencheurs.mjs', 'oracle-surcouche.mjs', 'oracle-perceptibilite.mjs'].includes(script);
-    return [lancer(script, avecTokens && opt('--tokens') ? [fichier, '--tokens', opt('--tokens')] : [fichier])];
+    const avecTokens = ['oracle-tokens.mjs', 'oracle-declencheurs.mjs', 'oracle-surcouche.mjs', 'oracle-perceptibilite.mjs', 'oracle-bascule.mjs'].includes(script);
+    return [lancer(script, [fichier, ...(avecTokens && opt('--tokens') ? ['--tokens', opt('--tokens')] : []), ...(SUIT_LES_FEUILLES.includes(script) ? baseDesFeuilles : [])])];
   }
   const out = [];
   // TF-2576 : un oracle qui rend SKIP motivé « aucun objet à juger » (page sans mouvement, sans image, sans panneau de création) est un SANS OBJET
@@ -797,10 +839,10 @@ function passeFichier(fichier, { muet = false } = {}) {
   const sansObjetDit = (res, motif) => res.verdict === 'SKIP' && !res.raison && (res.non_juge || []).some(n => motif.test(n));
   out.push(lancer('oracle-slop.mjs', [fichier]));
   out.push(lancer('oracle-tokens.mjs', opt('--tokens') ? [fichier, '--tokens', opt('--tokens')] : [fichier]));
-  const motion = lancer('oracle-motion.mjs', [fichier]);
+  const motion = lancer('oracle-motion.mjs', [fichier, ...baseDesFeuilles]);
   if (!muet && sansObjetDit(motion, /^aucun mouvement dans le document/)) sansObjet.push('oracle-motion : SANS OBJET — aucun mouvement dans le document (ni transition, ni animation, ni token de mouvement) et aucun contrôle pressable');
   else out.push(motion);
-  out.push(lancer('oracle-bascule.mjs', [fichier]));
+  out.push(lancer('oracle-bascule.mjs', [fichier, ...(opt('--tokens') ? ['--tokens', opt('--tokens')] : []), ...baseDesFeuilles]));
   // TF-1980 : un octet de contrôle dans la page ou une feuille de style locale (« \25F7 » lu en octal par un script).
   out.push(lancer('oracle-caracteres-controle.mjs', [fichier]));
   out.push(lancer('oracle-taste.mjs', [fichier]));
@@ -1198,6 +1240,11 @@ const nonJuge = [
     + `${autonomie.integrees.filter(x => x.type === 'script').length} script(s) intégrés (${autonomie.integrees.map(x => x.ref).join(', ')}), lus à côté du fichier ou à l'origine ${origine ? `${origine}${origineInstance ? ' (celle de --instance, TF-2888)' : ''}` : 'déclarée dans la page'} ; `
     + 'les images, les polices, les @import et les imports relatifs d\'un module ne sont pas intégrés'
     + (autonomie.notes.length ? ` — ${autonomie.notes.join(' ; ')}` : ''),
+  ] : []),
+  ...(feuillesLieesLues.length && !seul ? [
+    `${feuillesLieesLues.length} feuille(s) liée(s) locale(s) lue(s) à côté de la page (${feuillesLieesLues.map(x => x.ref).join(', ')}) par oracle-motion et oracle-bascule SEULEMENT (TF-2810, TF-2811) : `
+    + 'oracle-slop, oracle-tokens, oracle-taste, oracle-mobile, oracle-panneau-tache, oracle-declencheurs, oracle-surcouche et oracle-perceptibilite jugent la page SANS elle(s) — NON MESURÉ pour ces juges ; '
+    + 'pour qu\'ils la lisent, la feuille se pose en <style> dans la page',
   ] : []),
   ...(autonomie.non_integrees.length ? [
     `${autonomie.non_integrees.length} ressource(s) liée(s) NON intégrée(s), la page est jugée sans elle(s) : `

@@ -72,7 +72,7 @@ export async function lireReference(ref, { certificatLocal = false } = {}) {
 }
 
 /** Le fichier d'une feuille liée : relatif au dossier de la page, ou « racine du site » cherchée en remontant l'arborescence. */
-function fichierDeFeuille(ref, dossier) {
+export function fichierDeFeuille(ref, dossier) {
   const chemin = decodeURIComponent(String(ref).split(/[?#]/)[0]);
   if (!chemin) return null;
   const candidats = chemin.startsWith('/')

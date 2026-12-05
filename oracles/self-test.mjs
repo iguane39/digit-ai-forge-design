@@ -2497,6 +2497,15 @@ for (const cas of CAS) {
       `sens rouge · page déclarée application, sans instance : X7 bloquant, oracle-exploitabilite seul en échec, FAIL exit 1, remèdes dits (obtenu ${rouge.json?.verdict}, exit ${rouge.code}, autres en échec ${autres.length})`);
     ligne(!(rouge.json?.non_juge || []).some(n => /^oracle-exploitabilite : SANS OBJET/.test(n)),
       'sens rouge · le FAIL remplace la ligne « SANS OBJET » : le même contrôle n\'est pas dit à la fois échoué et sans objet');
+    // TF-3006 (RT-110 du 01/12/2026) — le remède se dit AVANT la passe (stderr hors --json-only), nommé, et seulement quand X7 va échouer.
+    const stderrDe = (...a) => spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), ...a], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } }).stderr;
+    const prevenu = stderrDe(appli);
+    ligne(/ATTENTION — page d'application \(.+\) jouée sans --instance/.test(prevenu) && /--instance <url/.test(prevenu) && /--maquette/.test(prevenu) && /--type-page editoriale/.test(prevenu)
+      && prevenu.indexOf('ATTENTION') >= 0 && prevenu.indexOf('ATTENTION') < prevenu.lastIndexOf('FAIL —'),
+      'TF-3006 · sens rouge : une page d\'application sans --instance reçoit, AVANT la passe, l\'avis qui nomme --instance, --maquette et --type-page editoriale');
+    ligne(!/ATTENTION — page d'application/.test(stderrDe(appli, '--maquette')) && !/ATTENTION — page d'application/.test(stderrDe(appli, '--type-page', 'editoriale'))
+      && !/ATTENTION — page d'application/.test(stderrDe(fx('motion-verte.html'))),
+      'TF-3006 · sens vert : aucun avis avec --maquette, avec --type-page editoriale, ni sur une page non classée application');
     const maquette = jouer(appli, '--maquette');
     ligne(maquette.code === 0 && maquette.json?.verdict === 'PASS' && !maquette.explo
       && (maquette.json?.non_juge || []).some(n => /^oracle-exploitabilite : SANS OBJET — page d'application déclarée MAQUETTE/.test(n) && /Ce n'est pas un PASS de l'exploitabilité/.test(n)),
@@ -4259,6 +4268,165 @@ for (const cas of CAS) {
     }
   } finally {
     fs.rmSync(dossier, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// TF-2810, TF-2811 (constats du 14/11/2026, factory-digit-ai-fr) — oracle-motion ET oracle-bascule SUIVENT LES FEUILLES LOCALES LIÉES.
+// Une page qui charge son mouvement ou sa palette sombre par <link> rendait un verdict vide (motion : SKIP « aucun mouvement ») ou faux
+// (bascule : B-T4 « palette sombre absente »). Sens vert : la page liée à une feuille saine PASSE, les feuilles lues sont dites. Sens rouge :
+// le défaut qui vit dans la feuille liée est vu (FAIL pour la bonne raison), comme sur la feuille seule. Sens indéterminé : une feuille locale
+// introuvable rend NON_MESURE (SKIP exit 2), jamais un PASS ni un bloquant. Une durée de cycle portée par une propriété personnalisée se résout ;
+// celle qu'aucune déclaration ne résout est NON_MESURE en avertissement, jamais « sans écart ».
+{
+  console.log(String.fromCharCode(10) + 'oracle-motion et oracle-bascule — feuilles locales liées suivies, NON_MESURE dit (TF-2810, TF-2811)');
+  const jouer = (oracle, f, ...a) => {
+    const r = spawnSync(process.execPath, [path.join(ici, oracle), f, ...a, '--json-only'], { encoding: 'utf8' });
+    let j = null; try { j = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+    return { code: r.status, verdict: j?.verdict, f: j?.findings || [], nj: j?.non_juge || [] };
+  };
+  const regles = (r, sev) => [...new Set(r.f.filter(x => x.sev === sev).map(x => x.regle))].sort().join(' ');
+  // oracle-motion
+  const mv = jouer('oracle-motion.mjs', fx('motion-feuille-liee-verte.html'));
+  ligne(mv.code === 0 && mv.verdict === 'PASS' && !regles(mv, 'majeur') && mv.f.some(x => x.regle === 'R0' && x.sev === 'info' && /motion-feuille-liee-verte\.css/.test(x.msg))
+    && !mv.nj.some(n => /^R9 SANS OBJET/.test(n)),
+    `motion · sens vert : la page liée à sa feuille PASSE, la feuille lue est dite (R0) et ses tokens sont lus, R9 n'est pas « sans objet » (obtenu ${mv.verdict}, exit ${mv.code})`);
+  const mr = jouer('oracle-motion.mjs', fx('motion-feuille-liee-rouge.html'));
+  const seule = jouer('oracle-motion.mjs', fx('motion-feuille-liee-rouge.css'));
+  ligne(mr.code === 1 && mr.verdict === 'FAIL' && regles(mr, 'majeur') === 'R1 R10 R4',
+    `motion · sens rouge : le mouvement hors bornes de la feuille liée est vu, R1 R4 R10 en majeur, pour la bonne raison (obtenu ${mr.verdict}, exit ${mr.code}, ${regles(mr, 'majeur')})`);
+  ligne(seule.code === 1 && regles(seule, 'majeur') === regles(mr, 'majeur'),
+    `motion · la page liée rend les mêmes refus que la feuille jugée seule (feuille seule : ${regles(seule, 'majeur')})`);
+  const mi = jouer('oracle-motion.mjs', fx('motion-feuille-introuvable.html'));
+  ligne(mi.code === 2 && mi.verdict === 'SKIP' && mi.f.some(x => x.regle === 'R0' && x.sev === 'avertissement' && /NON_MESURE/.test(x.msg)) && /^NON_MESURE/.test(mi.nj[0] || ''),
+    `motion · sens indéterminé : une feuille locale liée introuvable rend SKIP exit 2 NON_MESURE, jamais « aucun mouvement » (obtenu ${mi.verdict}, exit ${mi.code})`);
+  const pr = jouer('oracle-motion.mjs', fx('motion-boucle-propriete-rouge.html'));
+  const pv = jouer('oracle-motion.mjs', fx('motion-boucle-propriete-verte.html'));
+  ligne(pr.code === 0 && pr.verdict === 'PASS' && pr.f.some(x => x.regle === 'R11' && x.sev === 'avertissement' && /40 s/.test(x.msg) && !/NON_MESURE/.test(x.msg)),
+    `motion · R11 sens rouge : un cycle de 40 s porté par --cycle-phase est résolu et signalé (obtenu ${regles(pr, 'avertissement') || 'rien'})`);
+  ligne(pv.code === 0 && pv.verdict === 'PASS' && !pv.f.some(x => x.regle === 'R11'),
+    `motion · R11 sens vert : le même montage à 3 s ne lève rien (obtenu ${regles(pv, 'avertissement') || 'rien'})`);
+  const pi = jouer('oracle-motion.mjs', fx('motion-boucle-inconnue.html'));
+  ligne(pi.code === 0 && pi.f.some(x => x.regle === 'R11' && x.sev === 'avertissement' && /NON_MESURE/.test(x.msg)) && pi.nj.some(n => /^R11 NON_MESURE/.test(n))
+    && !pi.f.some(x => /sans écart/.test(x.msg)),
+    `motion · R11 indéterminé : une durée qu'aucune propriété ne résout est NON_MESURE en avertissement et au non_juge, jamais « sans écart » (obtenu ${regles(pi, 'avertissement') || 'rien'})`);
+  // oracle-bascule
+  const bv = jouer('oracle-bascule.mjs', fx('bascule-feuille-liee-verte.html'));
+  ligne(bv.code === 0 && bv.verdict === 'PASS' && bv.f.some(x => /feuilles liées lues : bascule-feuille-liee-jetons\.css/.test(x.msg)),
+    `bascule · sens vert : la palette sombre d'une feuille liée est lue, B-T4 PASSE et la feuille est dite (obtenu ${bv.verdict}, exit ${bv.code})`);
+  const br = jouer('oracle-bascule.mjs', fx('bascule-feuille-liee-rouge.html'));
+  ligne(br.code === 1 && br.verdict === 'FAIL' && br.f.some(x => x.regle === 'B-T4' && x.sev === 'bloquant' && /--green-line/.test(x.msg) && /absent du thème sombre/.test(x.msg)),
+    `bascule · sens rouge : un jeton clair sans contrepartie sombre dans la feuille liée est refusé par B-T4, pas « palette absente » (obtenu ${br.verdict}, exit ${br.code})`);
+  const bi = jouer('oracle-bascule.mjs', fx('bascule-feuille-introuvable.html'));
+  ligne(bi.code === 2 && bi.verdict === 'SKIP' && bi.f.some(x => x.regle === 'B-T4' && x.sev === 'avertissement' && /NON_MESURE/.test(x.msg)) && !bi.f.some(x => x.sev === 'bloquant'),
+    `bascule · sens indéterminé : une feuille de jetons locale introuvable rend B-T4 NON_MESURE (SKIP exit 2), jamais un bloquant (obtenu ${bi.verdict}, exit ${bi.code})`);
+  const sans = jouer('oracle-bascule.mjs', fx('bascule-jetons-externes.html'));
+  const avec = jouer('oracle-bascule.mjs', fx('bascule-jetons-externes.html'), '--tokens', fx('bascule-feuille-liee-jetons.css'));
+  ligne(sans.code === 1 && sans.f.some(x => x.regle === 'B-T4' && x.sev === 'bloquant') && avec.code === 0 && avec.verdict === 'PASS',
+    `bascule · --tokens : la palette sombre du fichier de jetons est lue (sans : ${sans.verdict}, avec : ${avec.verdict})`);
+  // le point d'entrée : --tokens et le dossier de la page sont transmis aux deux juges (le cas du constat : banc.html + --tokens tokens-b.css)
+  const entree = (page, ...a) => {
+    const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), page, ...a, '--contrat-runner', '--json-only'], { encoding: 'utf8' });
+    let j = null; try { j = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+    return { code: r.status, verdict: j?.verdict, f: j?.findings || [] };
+  };
+  const eSans = entree(fx('bascule-jetons-externes.html'), '--oracle', 'bascule');
+  const eAvec = entree(fx('bascule-jetons-externes.html'), '--oracle', 'bascule', '--tokens', fx('bascule-feuille-liee-jetons.css'));
+  ligne(eSans.code === 1 && eAvec.code === 0 && eAvec.verdict === 'PASS',
+    `run-oracles-design · --tokens atteint oracle-bascule : B-T4 bloquant sans le fichier, PASS avec (sans : exit ${eSans.code}, avec : exit ${eAvec.code})`);
+  const eLiee = entree(fx('bascule-feuille-liee-verte.html'), '--oracle', 'bascule');
+  const eMotion = entree(fx('motion-feuille-liee-rouge.html'), '--oracle', 'motion');
+  ligne(eLiee.code === 0 && eMotion.code === 1,
+    `run-oracles-design · le point d'entrée rend les mêmes verdicts que les oracles directs sur une feuille liée (bascule exit ${eLiee.code}, motion exit ${eMotion.code})`);
+  const agrege = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), fx('motion-feuille-liee-verte.html'), '--json-only'], { encoding: 'utf8' });
+  let ja = null; try { ja = JSON.parse(agrege.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+  ligne((ja?.non_juge || []).some(n => /feuille\(s\) liée\(s\) locale\(s\) lue\(s\).*SEULEMENT.*NON MESURÉ pour ces juges/.test(n)),
+    'run-oracles-design · les juges de feuille qui ne suivent pas les liens sont dits NON MESURÉS au non_juge de l\'agrégat');
+}
+
+// TF-2818 (constat du 14/11/2026, factory-digit-ai-fr) — UN VERDICT DIT QUELS ORACLES L'ONT RENDU, ET SE COMPARE AU PRÉCÉDENT.
+// Les oracles ont changé en pleine batterie (commit 903d524, 18:40) : oracle-saisie est passé de PASS à SANS OBJET sur la même page, et rien
+// dans les deux verdicts ne le disait. Sens vert : le verdict porte le sha des oracles (celui du dépôt, jamais inventé hors dépôt) ; deux
+// verdicts joués avec les mêmes oracles se disent identiques. Sens rouge : des oracles changés se disent, avec le juge dont le verdict a bougé
+// (PASS → SANS OBJET) et les commits d'oracles qui séparent les deux ; un verdict sans sha n'est pas déclaré comparable.
+{
+  console.log(String.fromCharCode(10) + 'run-oracles-design — version des oracles dans le verdict, comparaison au précédent (TF-2818)');
+  const { versionDesOracles, comparerVerdicts } = await import('./lib/version-oracles.mjs');
+  const git = (cwd, ...a) => spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8' });
+  const depot = fs.mkdtempSync(path.join(os.tmpdir(), 'version-oracles-'));
+  const horsDepot = fs.mkdtempSync(path.join(os.tmpdir(), 'version-oracles-sans-git-'));
+  try {
+    git(depot, 'init', '-q');
+    fs.mkdirSync(path.join(depot, 'oracles'));
+    const commiter = (contenu, msg) => {
+      fs.writeFileSync(path.join(depot, 'oracles', 'un.mjs'), contenu, 'utf8');
+      git(depot, 'add', '.');
+      return git(depot, '-c', 'user.name=essai', '-c', 'user.email=essai@example.invalid', 'commit', '-q', '-m', msg);
+    };
+    commiter('// un\n', 'premier état des oracles');
+    const sha1 = git(depot, 'rev-parse', '--short=10', 'HEAD').stdout.trim();
+    const v1 = versionDesOracles(depot);
+    ligne(/^[0-9a-f]{10}$/.test(sha1) && v1.sha === sha1 && v1.modifie === false,
+      `version · sens vert : le sha lu est celui du dépôt et les oracles ne sont pas modifiés (lu ${v1.sha}, attendu ${sha1}, modifie ${v1.modifie})`);
+    fs.writeFileSync(path.join(depot, 'oracles', 'un.mjs'), '// un, édité sans commit\n', 'utf8');
+    ligne(versionDesOracles(depot).modifie === true && versionDesOracles(depot).sha === sha1,
+      'version · sens rouge : un oracle édité sans commit est dit « modifié » (le sha seul ne reproduirait pas le verdict)');
+    ligne(versionDesOracles(horsDepot).sha === null && /hors dépôt git/.test(versionDesOracles(horsDepot).source),
+      'version · hors dépôt git : le sha est null et la source le dit, jamais un sha inventé');
+    ligne(versionDesOracles(path.join(depot, 'oracles')).sha === null,
+      'version · un sous-dossier du dépôt n\'est pas la racine de la forge : sha null, jamais celui d\'un dépôt voisin');
+    commiter('// un, deuxième état\n', 'deuxième état des oracles');
+    const sha2 = git(depot, 'rev-parse', '--short=10', 'HEAD').stdout.trim();
+    const avant = { verdict: 'PASS', version_oracles: { sha: sha1, modifie: false }, oracles: [{ oracle: 'oracle-saisie', verdict: 'PASS' }, { oracle: 'oracle-slop', verdict: 'PASS' }], non_juge: [] };
+    const apres = { verdict: 'PASS', version_oracles: { sha: sha2, modifie: false }, oracles: [{ oracle: 'oracle-slop', verdict: 'PASS' }], non_juge: ['oracle-saisie : SANS OBJET — aucun champ de saisie dans le document'] };
+    const c = comparerVerdicts(avant, apres, depot);
+    ligne(c.comparable === true && c.oracles_identiques === false && c.changements.length === 1
+      && c.changements[0].oracle === 'oracle-saisie' && c.changements[0].avant === 'PASS' && c.changements[0].apres === 'SANS OBJET'
+      && c.commits_oracles_total === 1 && c.commits_oracles.length === 1 && /les oracles ont changé/.test(c.lecture),
+      `comparaison · sens rouge : le cas du 14/11, oracle-saisie PASS → SANS OBJET avec des oracles changés (${c.changements.map(x => `${x.oracle} ${x.avant} → ${x.apres}`).join(' ; ')} ; ${c.commits_oracles_total} commit d'oracles)`);
+    const m = comparerVerdicts(avant, JSON.parse(JSON.stringify(avant)), depot);
+    ligne(m.comparable === true && m.oracles_identiques === true && m.changements.length === 0 && /mêmes oracles/.test(m.lecture),
+      'comparaison · sens vert : deux verdicts des mêmes oracles se disent identiques, aucun juge n\'a bougé');
+    const memeSha = comparerVerdicts(avant, { ...apres, version_oracles: { sha: sha1, modifie: false } }, depot);
+    ligne(memeSha.oracles_identiques === true && memeSha.changements.length === 1 && /vient de la page/.test(memeSha.lecture),
+      'comparaison · mêmes oracles, juge bougé : l\'écart est lu contre la page, pas contre les oracles');
+    const modif = comparerVerdicts(avant, { ...apres, version_oracles: { sha: sha1, modifie: true } }, depot);
+    ligne(modif.oracles_identiques === false && /MODIFIÉS/.test(modif.lecture),
+      'comparaison · même commit mais oracles modifiés à l\'un des deux verdicts : dit, jamais « mêmes oracles »');
+    const sansSha = comparerVerdicts({ verdict: 'PASS', oracles: [], non_juge: [] }, apres, depot);
+    ligne(sansSha.comparable === false && /ne porte pas de sha/.test(sansSha.lecture),
+      'comparaison · un verdict précédent sans sha n\'est pas déclaré comparable (antérieur à TF-2818)');
+  } finally {
+    fs.rmSync(depot, { recursive: true, force: true, maxRetries: 5 });
+    fs.rmSync(horsDepot, { recursive: true, force: true, maxRetries: 5 });
+  }
+  // Le point d'entrée : la clé est au verdict (page jouée), et --comparer-a joint la comparaison au verdict précédent écrit en fichier.
+  const dossierSortie = fs.mkdtempSync(path.join(os.tmpdir(), 'version-verdict-'));
+  try {
+    const jouerPage = (...a) => {
+      const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), fx('motion-verte.html'), '--json-only', ...a], { encoding: 'utf8' });
+      let j = null; try { j = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+      return { code: r.status, json: j, brut: r.stdout };
+    };
+    const premier = jouerPage();
+    const vo = premier.json?.version_oracles;
+    ligne(!!vo && (vo.sha === null ? /hors dépôt git|sans commit|lecture impossible/.test(vo.source) : /^[0-9a-f]{10}$/.test(vo.sha)) && typeof vo.source === 'string',
+      `verdict · version_oracles est au verdict : ${vo?.sha ? `sha ${vo.sha}${vo.modifie ? ' (modifiés)' : ''}` : `sha null — ${vo?.source}`}`);
+    const fichierPrecedent = path.join(dossierSortie, 'precedent.json');
+    fs.writeFileSync(fichierPrecedent, premier.brut, 'utf8');
+    const second = jouerPage('--comparer-a', fichierPrecedent);
+    const cmp = second.json?.comparaison;
+    // Sur un arbre dont les oracles sont édités et non commités (l'état normal d'une recette avant commit), « mêmes oracles » ne se dit pas :
+    // le sha seul ne prouve pas qu'ils n'ont pas bougé entre les deux passes. La comparaison le dit (MODIFIÉS) au lieu d'affirmer.
+    const attendu = !vo?.sha ? 'non comparable' : vo.modifie ? 'modifiés' : 'identiques';
+    ligne(!!cmp && cmp.changements.length === 0 && (attendu === 'identiques' ? (cmp.comparable === true && cmp.oracles_identiques === true)
+      : attendu === 'modifiés' ? (cmp.comparable === true && cmp.oracles_identiques === false && /MODIFIÉS/.test(cmp.lecture))
+        : (cmp.comparable === false && /sha/.test(cmp.lecture))),
+      `verdict · --comparer-a : deux passes sur la même page, aucun juge n'a bougé, lecture « ${attendu} » (obtenu ${cmp?.lecture})`);
+    const illisible = jouerPage('--comparer-a', path.join(dossierSortie, 'absent.json'));
+    ligne(illisible.json?.comparaison?.comparable === false && /illisible/.test(illisible.json?.comparaison?.lecture || ''),
+      'verdict · --comparer-a vers un fichier absent : dit illisible, le verdict de la page reste rendu');
+  } finally {
+    fs.rmSync(dossierSortie, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 

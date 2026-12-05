@@ -54,16 +54,29 @@
 //       `:active` n'atteint : l'interface ne répond pas à l'appui, seulement au relâchement
 //       (Emil Kowalski, review-animations STANDARDS l.59 ; mobile-native §5 ; UI/UX Pro Max n° 30)
 //
+// TF-2810 (constat du 14/11/2026, factory-digit-ai-fr) — LE MOUVEMENT VIT PARFOIS DANS UNE FEUILLE LIÉE, OU DANS UNE PROPRIÉTÉ
+// PERSONNALISÉE QUI NE S'APPELLE PAS --dur-*. Sur une page qui charge son animation par <link>, l'oracle ne jugeait rien (il fallait le
+// rejouer sur la feuille seule), et une boucle portée par `--cycle-phase` n'était pas résolue : le PASS de R11 était vide. L'oracle suit
+// maintenant les feuilles LOCALES liées par <link rel="stylesheet"> (lib/feuilles-liees.mjs, R0 en information) et résout toute durée
+// portée par une propriété personnalisée déclarée dans la page (R4, R11 : toutes les valeurs déclarées hors révocation, la plus longue
+// jugée). Ce qu'il ne peut pas lire est NON_MESURE, dit à voix haute et jamais compté « sans écart » : une feuille locale introuvable
+// (R0, avertissement), une durée de cycle `infinite` que rien ne résout (R11, avertissement). Une feuille d'un hôte tiers n'est jamais
+// lue (aucun accès réseau) ; elle est dite au non_juge.
+//
 // Contrat : JSON {oracle,domaine,artefact,verdict,findings[],non_juge[]} · exit 0/1/2.
-// Usage : node oracle-motion.mjs <fichier.html> [--json-only]
+// Usage : node oracle-motion.mjs <fichier.html|feuille.css> [--dossier-base <dossier>] [--json-only]
+//   --dossier-base : le dossier de la page d'origine, quand le fichier jugé en est une copie (le lanceur) — les feuilles liées s'y résolvent.
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { parse, css, arbres, elements } from './lib/html.mjs';
 import { correspond } from './lib/selecteurs.mjs';
 import { plageDeRegles } from './lib/regles-jouees.mjs';
+import { feuillesLiees } from './lib/feuilles-liees.mjs';
 // TF-2287 — les règles que l'oracle JOUE, déclarées UNE fois ; la plage citée à la sortie en dérive, jamais écrite en dur.
 // Une règle neuve s'ajoute ici : self-test-regles-jouees.mjs refuse la liste qui s'écarte des règles émises par ce fichier.
 const REGLES_JOUEES = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12', 'R13', 'R14'];
+const REGLES_HORS_PLAGE = ['R0'];   // R0 : les feuilles liées (lues en information, ou NON_MESURE en avertissement), hors du jugement
 const PLAGE_JOUEE = plageDeRegles(REGLES_JOUEES);
 
 const DOM = 'Mouvement : craft de l\'animation';
@@ -82,13 +95,14 @@ const NON_JUGE = [
   'CSS porté par des gabarits JS (runtime) — non parsé par cette v1',
   'finalité de chaque geste (« ce mouvement sert à quoi ») — un token prescrit une durée, pas une intention',
   'durées passées à `animate()` : R12 ne lit que les durées numériques LITTÉRALES — une durée portée par une variable, un jeton ou une expression n\'est pas résolue ; R8 ne juge que le CSS',
-  'R11 : un cycle `infinite` de 5 s ou moins (loader, spinner) n\'est pas jugé ; la durée doit être dans le même bloc que `infinite` ; une boucle JavaScript (`repeat: Infinity`) n\'est pas lue ; la pause est reconnue par sa seule présence dans la page, pas par son câblage à un contrôle',
+  'R11 : un cycle `infinite` de 5 s ou moins (loader, spinner) n\'est pas jugé ; la durée doit être dans le même bloc que `infinite` (ou dans une propriété personnalisée déclarée dans la page ou ses feuilles liées locales : toutes ses valeurs hors révocation sont lues, la plus longue est jugée) ; une durée que rien ne résout (propriété non déclarée, calc()) est NON_MESURE, dite en avertissement ; une boucle JavaScript (`repeat: Infinity`) n\'est pas lue ; la pause est reconnue par sa seule présence dans la page, pas par son câblage à un contrôle',
   'R14 : une règle :active qui atteint le contrôle suffit, sans juger ce qu\'elle fait (échelle, ombre, couleur) ; un retour d\'appui posé par JavaScript (pointerdown) n\'est pas lu ; les liens stylés en boutons ne sont pas visés',
   'R13 : ne juge que les sélecteurs portant une `animation` CSS (pas les transitions, couvertes seulement dans leur existence par R10) ; compare les sélecteurs par égalité de texte, sans résoudre la cascade — le rendu réel relève de render_page.py',
 ];
 
 const args = process.argv.slice(2);
-const file = args.find(a => !a.startsWith('--'));
+const dossierBase = args.includes('--dossier-base') ? args[args.indexOf('--dossier-base') + 1] : null;
+const file = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--dossier-base');
 const jsonOnly = args.includes('--json-only');
 
 function sortir(verdict, findings, code) {
@@ -104,10 +118,23 @@ if (!/\.(html?|css)$/i.test(file)) sortir('SKIP', [{ sev: 'info', msg: 'extensio
 
 const brut = fs.readFileSync(file, 'utf8');
 const html = /\.css$/i.test(file) ? null : parse(brut);
-const cssText = (html ? css(brut, html) : brut).replace(/\/\*[\s\S]*?\*\//g, ' ');
+// TF-2810 : le CSS que la page applique = ses blocs <style> + les feuilles locales qu'elle lie (jamais l'une sans l'autre).
+const liees = html ? feuillesLiees(brut, html, { dossier: dossierBase ? path.resolve(dossierBase) : path.dirname(path.resolve(file)) })
+  : { css: '', lues: [], non_lues: [], imports: [] };
+const cssText = ((html ? css(brut, html) : brut) + '\n' + liees.css).replace(/\/\*[\s\S]*?\*\//g, ' ');
 
 const F = [];
 const add = (sev, regle, msg, where) => F.push({ sev, regle, msg, where });
+
+// Les feuilles liées, dites : lues (information), locales non lues (NON_MESURE, avertissement), d'un hôte tiers (non_juge seulement).
+const nonLuesLocales = liees.non_lues.filter(x => /introuvable|illisible/.test(x.raison));
+for (const x of liees.lues) add('info', 'R0', `feuille liée lue : ${x.ref}`, x.ref);
+for (const x of nonLuesLocales) {
+  add('avertissement', 'R0', `NON_MESURE : feuille liée locale « ${x.ref} » non lue (${x.raison}) : le mouvement qu'elle porte n'a pas été jugé`, x.ref);
+  NON_JUGE.push(`NON_MESURE : feuille liée locale « ${x.ref} » non lue (${x.raison}) — R1–R14 ne jugent pas ce qu'elle porte`);
+}
+for (const x of liees.non_lues.filter(y => !nonLuesLocales.includes(y))) NON_JUGE.push(`feuille liée « ${x.ref} » non lue (${x.raison})`);
+if (liees.imports.length) NON_JUGE.push(`@import non suivi dans la feuille liée ${liees.imports.join(', ')} : le mouvement qu'elle importe n'est pas lu`);
 
 // Découpe plate des blocs { sélecteur → déclarations } — les corps de @media/@keyframes
 // remontent aussi comme blocs (leurs déclarations restent analysables au même titre).
@@ -160,13 +187,35 @@ const tokensDuree = [...TOKENS].filter(([n]) => /^dur/i.test(n));
 const tokensEase = [...TOKENS].filter(([n]) => /^ease/i.test(n));
 const prescrit = TOKENS.size > 0;
 
+// TF-2810 : TOUTES les propriétés personnalisées déclarées hors de la révocation reduced-motion, avec chacune de leurs valeurs (un thème, un
+// état ou une variante peut la redéclarer). La révocation n'y est pas lue : elle ramène les durées à ~0 et ne dit pas ce que la page anime.
+const PROPS = new Map();
+for (const m of cssHorsRevocation.matchAll(/--([\w-]+)\s*:\s*([^;{}]+)/g)) {
+  if (!PROPS.has(m[1])) PROPS.set(m[1], []);
+  PROPS.get(m[1]).push(m[2].trim());
+}
+
 /** Remplace les `var(--token)` par la valeur prescrite — c'est ce qui rend R4 capable
- *  de juger une durée écrite proprement, et non seulement une durée écrite en dur. */
+ *  de juger une durée écrite proprement, et non seulement une durée écrite en dur.
+ *  TF-2810 : une propriété personnalisée qui n'est pas un token de mouvement se résout aussi (sa dernière valeur déclarée). */
 function resoudre(valeur, profondeur = 0) {
   if (profondeur > 4 || !/var\(/.test(valeur)) return valeur;
   const remplace = valeur.replace(/var\(\s*--([\w-]+)\s*(?:,[^()]*)?\)/g,
-    (tout, nom) => (TOKENS.has(nom) ? TOKENS.get(nom) : tout));
+    (tout, nom) => (TOKENS.has(nom) ? TOKENS.get(nom) : PROPS.has(nom) ? PROPS.get(nom).at(-1) : tout));
   return remplace === valeur ? valeur : resoudre(remplace, profondeur + 1);
+}
+
+/** Toutes les lectures possibles d'une valeur qui porte des `var(--x)` : une par valeur déclarée de chaque propriété (TF-2810, R11 juge la
+ *  plus longue). Une propriété non déclarée prend son repli `var(--x, repli)`, sinon le `var(` reste dans le texte rendu : irrésolu. */
+function lectures(valeur, profondeur = 0) {
+  if (profondeur > 6) return [valeur];
+  for (const m of valeur.matchAll(/var\(\s*--([\w-]+)\s*(?:,\s*([^()]*))?\)/g)) {
+    const connues = PROPS.get(m[1]);
+    const substituts = connues && connues.length ? connues : (m[2] !== undefined && m[2].trim() ? [m[2].trim()] : null);
+    if (!substituts) continue;
+    return [...new Set(substituts.flatMap(s => lectures(valeur.slice(0, m.index) + s + valeur.slice(m.index + m[0].length), profondeur + 1)))].slice(0, 24);
+  }
+  return [valeur];
 }
 
 /** Durées en millisecondes portées par une valeur CSS. */
@@ -214,7 +263,8 @@ for (const b of blocs) {
   const max = durs.length ? Math.max(...durs) : 0;
   if (max > PLAFOND_MS) {
     add('majeur', 'R4', `transition de ${Math.round(max)} ms > ${PLAFOND_MS} ms : l'UI paraîtra lente`
-      + (viaToken ? ` (durée résolue depuis « ${viaToken.slice(0, 50)} » — le token lui-même est refusé par R9)` : ''),
+      + (viaToken ? ` (durée résolue depuis « ${viaToken.slice(0, 50)} »`
+        + ([...viaToken.matchAll(/var\(\s*--([\w-]+)/g)].some(x => TOKENS.has(x[1])) ? ' — le token lui-même est refusé par R9)' : ')') : ''),
       b.sel.slice(0, 80));
   }
 }
@@ -412,15 +462,37 @@ const dureesIsolees = (valeur) => [...valeur.matchAll(/(?<![\w.-])(\d*\.?\d+)\s*
   const SEUIL_BOUCLE_MS = 5000;
   const pause = /animation-play-state\s*:/i.test(cssHorsRevocation)
     || scriptsJs.some(s => /\.pause\s*\(|playState|animationPlayState|animation-play-state/.test(s));
+  // TF-2810 : la durée du cycle se lit par toutes les valeurs que ses propriétés personnalisées déclarent (`lectures`) ; un cycle `infinite`
+  // dont la durée ne se lit pas (propriété non déclarée, calc()) est NON_MESURE : avertissement et non_juge, jamais « sans écart ».
+  const IRRESOLU = /\b(?:var|calc|env|attr)\(/;
   for (const b of blocsHorsRevocation) {
     const cycles = [];
+    const illisibles = [];
     for (const v of declsDe('animation', b.decl)) {
       for (const part of virgules(v)) {
-        if (/(^|\s)infinite(\s|$)/i.test(part)) cycles.push(dureesIsolees(resoudre(part))[0] ?? 0);
+        for (const lecture of lectures(part)) {
+          if (!/(^|\s)infinite(\s|$)/i.test(lecture)) continue;
+          const duree = dureesIsolees(lecture)[0];
+          if (duree !== undefined) cycles.push(duree);
+          else if (IRRESOLU.test(lecture)) illisibles.push(part.trim());
+          else cycles.push(0);
+        }
       }
     }
-    if (declsDe('animation-iteration-count', b.decl).some(v => /(^|[\s,])infinite([\s,]|$)/i.test(v))) {
-      for (const v of declsDe('animation-duration', b.decl)) cycles.push(...dureesIsolees(resoudre(v)));
+    if (declsDe('animation-iteration-count', b.decl).some(v => lectures(v).some(l => /(^|[\s,])infinite([\s,]|$)/i.test(l)))) {
+      for (const v of declsDe('animation-duration', b.decl)) {
+        for (const lecture of lectures(v)) {
+          const durees = dureesIsolees(lecture);
+          if (durees.length) cycles.push(...durees);
+          else if (IRRESOLU.test(lecture)) illisibles.push(v.trim());
+        }
+      }
+    }
+    if (illisibles.length && !cycles.length) {
+      const texte = [...new Set(illisibles)].slice(0, 2).join(' ; ').slice(0, 90);
+      add('avertissement', 'R11', `NON_MESURE : le cycle de l'animation infinie « ${texte} » ne se lit pas (propriété personnalisée non déclarée dans la page ni ses feuilles liées, ou calc()) : `
+        + 'la limite de 5 s n\'a pas été jugée — WCAG 2.2 SC 2.2.2', b.sel.slice(0, 80));
+      NON_JUGE.push(`R11 NON_MESURE : le cycle de « ${texte} » (${b.sel.slice(0, 40)}) ne se résout à aucune durée — la boucle n'est ni jugée courte ni jugée longue`);
     }
     const max = cycles.length ? Math.max(...cycles) : 0;
     if (max > SEUIL_BOUCLE_MS && !pause) {
@@ -528,7 +600,15 @@ if (html) {
 const mouvementPresent = prescrit || hoverAnime
   || /(?:^|[;{\s])(?:transition|animation)[\w-]*\s*:/i.test(cssHorsRevocation) || /@keyframes/i.test(cssHorsRevocation)
   || scriptsJs.some(s => /(?<![\w$])animate\s*\(/.test(s));
-if (!F.length && !mouvementPresent && nbPressables === 0) {
+// TF-2810 : une feuille liée locale non lue peut porter tout le mouvement : « aucun mouvement dans le document » ne se dit pas, c'est NON_MESURE
+// (SKIP, exit 2). Le lanceur ne le range pas parmi les « sans objet » : le texte ne commence pas par « aucun mouvement dans le document ».
+// Les constats R0 (feuilles liées) ne sont pas un jugement : ils ne tiennent pas le verdict hors du SKIP.
+if (!F.some(f => f.regle !== 'R0') && !mouvementPresent && nbPressables === 0) {
+  if (nonLuesLocales.length) {
+    NON_JUGE.unshift(`NON_MESURE : aucun mouvement lu dans le document, mais ${nonLuesLocales.length} feuille(s) liée(s) locale(s) n'a/ont pas pu être lue(s) (${nonLuesLocales.map(x => x.ref).join(', ')}) : ${PLAGE_JOUEE} n'ont rien jugé de ce qu'elle(s) porte(nt), jamais PASS par défaut`);
+    if (!jsonOnly) process.stderr.write('SKIP — NON_MESURE : feuille liée locale non lue, rien n\'a été jugé\n');
+    sortir('SKIP', F, 2);
+  }
   NON_JUGE.unshift(`aucun mouvement dans le document (ni transition ni animation, ni @keyframes, ni token de mouvement, ni appel animate(), ni survol animé) et aucun contrôle pressable : ${PLAGE_JOUEE} sans objet ici, jamais PASS par défaut sur un domaine absent`);
   if (!jsonOnly) process.stderr.write('SKIP — aucun mouvement dans le document : rien n\'a été jugé\n');
   sortir('SKIP', F, 2);
@@ -536,4 +616,6 @@ if (!F.length && !mouvementPresent && nbPressables === 0) {
 F.sort((a, b) => ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[a.sev] - ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[b.sev]);
 const durs = F.filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
 if (durs.length) sortir('FAIL', F, 1);
-sortir('PASS', F.length ? F : [{ sev: 'info', regle: '—', msg: `${PLAGE_JOUEE} sans écart`, where: file }], 0);
+// Les feuilles lues sont dites en information (R0) : elles ne remplacent pas la ligne « sans écart », elles la précèdent.
+const aucunConstat = F.every(f => f.regle === 'R0' && f.sev === 'info');
+sortir('PASS', F.length && !aucunConstat ? F : [...F, { sev: 'info', regle: '—', msg: `${PLAGE_JOUEE} sans écart`, where: file }], 0);

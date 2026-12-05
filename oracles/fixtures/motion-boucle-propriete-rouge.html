@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Fixture rouge — oracle-motion R11, cycle porté par une propriété personnalisée (TF-2810)</title>
+<style>
+  /* La durée du cycle est une propriété personnalisée qui ne s'appelle pas --dur-* : 40 s, sans pause. */
+  :root { --cycle-phase: 40s; }
+  @keyframes derive { to { transform: translateX(-9px); } }
+  .derive { animation: derive var(--cycle-phase) linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .derive { animation: none; } }
+</style>
+</head>
+<body>
+  <h1>Boucle de 40 s portée par --cycle-phase</h1>
+  <div class="derive">décor</div>
+</body>
+</html>

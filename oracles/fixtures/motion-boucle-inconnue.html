@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Fixture indéterminée — oracle-motion R11, cycle porté par une propriété que la page ne déclare pas (TF-2810)</title>
+<style>
+  /* --cycle-inconnu n'est déclarée nulle part : la durée du cycle ne se lit pas, R11 ne peut ni passer ni échouer. */
+  @keyframes derive { to { transform: translateX(-9px); } }
+  .derive { animation: derive var(--cycle-inconnu) linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .derive { animation: none; } }
+</style>
+</head>
+<body>
+  <h1>Boucle dont le cycle n'est pas lisible</h1>
+  <div class="derive">décor</div>
+</body>
+</html>
