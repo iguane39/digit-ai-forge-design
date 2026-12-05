@@ -11,6 +11,10 @@ largeurs — le cas du 27/10, où une capture à 390 px exigée n'avait pas pu �
   FAUX_RENDU_RESTE_VIVANT   (TF-2957) écrit son verdict en entier, puis ne rend pas la main et garde un descendant « navigateur » vivant ;
                             FAUX_RENDU_PID_FICHIER reçoit (une ligne par lancement) le PID de ce descendant
   FAUX_RENDU_SANS_VERDICT   (TF-2957) n'écrit aucun verdict et ne rend pas la main, avec le même descendant ; `--familles` répond quand même
+  FAUX_RENDU_PLANTE         (TF-3068) plante à chaque lancement : une trace sur stderr, exit 1, aucun verdict
+  FAUX_RENDU_PLANTE_COPIE   (TF-3068) plante seulement sur une COPIE de rendu (fichier forge-design-rendu-*) : la page servie rend son verdict
+  FAUX_RENDU_PLANTE_UNE_FOIS (TF-3068) plante au premier lancement, puis rend son verdict ; FAUX_RENDU_COMPTEUR est le fichier qui compte les lancements
+  FAUX_RENDU_TRACE          (TF-3068, TF-3070) reçoit, une ligne par lancement, la page passée et les options (--etat-connexion, --widths)
 
 Il ne juge rien : aucun constat, verdict PASS. Il n'est installé que dans un faux dossier personnel de
 recette (la recette y copie ce fichier sous .claude/skills/digit-ai-page-html/scripts/render_page.py).
@@ -43,6 +47,20 @@ def main():
         time.sleep(600)
         return 0
     page = Path(a[0])
+    trace = os.environ.get("FAUX_RENDU_TRACE")
+    if trace:
+        with open(trace, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"page": a[0], "options": a[1:]}) + "\n")
+    compteur = os.environ.get("FAUX_RENDU_COMPTEUR")
+    if os.environ.get("FAUX_RENDU_PLANTE_UNE_FOIS") and compteur:
+        deja = Path(compteur).exists()
+        Path(compteur).write_text("1", encoding="utf-8")
+        if not deja:
+            sys.stderr.write("Traceback (most recent call last):\n  PlaywrightContextManager: _playwright absent\n")
+            return 1
+    if os.environ.get("FAUX_RENDU_PLANTE") or (os.environ.get("FAUX_RENDU_PLANTE_COPIE") and page.name.startswith("forge-design-rendu-")):
+        sys.stderr.write("Traceback (most recent call last):\n  PlaywrightContextManager: _playwright absent\n")
+        return 1
     widths = [int(x) for x in a[a.index("--widths") + 1].split(",")]
     sortie = Path(a[a.index("--out") + 1]) if "--out" in a else page.parent
     manque = largeurs_de("FAUX_RENDU_MANQUE")

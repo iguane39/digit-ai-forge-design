@@ -14,6 +14,8 @@ Chaque paire est la même page avant et après le défaut. Dépendances : python
   programme-sans-trait-verte.pdf             DP4 (TF-2892, 2e passe) : un tableau SANS trait ni aplat de cellule
   colonnes-texte-rouge.pdf                   DP4 (TF-2892, 2e passe) : deux colonnes de texte non alignées, DP4 reste rouge
   programme-lignes-fusionnees-verte.pdf      DP4 (TF-2892, 3e passe) : un tableau sans trait dont les lignes sont fusionnées en blocs
+  colonnes-pleine-largeur-verte.pdf / -rouge.pdf  DP4 (TF-3052) : panneau latéral, deux colonnes de cartes et une carte de pleine largeur en bas ;
+                                             la verte a des pieds égaux, la rouge une carte de moins à droite (32,5 mm d'écart réel)
   cartes-pointillees-verte.pdf / -rouge.pdf  DP1, DP2 (TF-2978) : cartes à bord en tirets, imprimées par Chromium (Playwright requis)
   deck-colonnes-verte.pdf / -rouge.pdf       DP4 (TF-2979) : diapositive de 3 colonnes d'encadrés de hauteurs différentes ; la verte porte les
                                              métadonnées d'un export PowerPoint (DP4 non jouée), la rouge est la même page sans elles
@@ -352,11 +354,32 @@ def cartes_pointillees(rouge):
         subprocess.run([sys.executable, os.path.join(ICI, '..', '..', 'lib', 'imprimer_page.py'), page, sortie], check=True)
 
 
+def colonnes_pleine_largeur(rouge):
+    """TF-3052 : un panneau latéral (deux blocs empilés), deux colonnes de cartes et, tout en bas, une carte de pleine largeur de la zone
+    principale (350 pt, moins de 60 % de la page : le panneau la resserre). La verte : pieds égaux (3 cartes de chaque côté), DP4 ne juge pas la
+    carte à cheval, que l'ancien code rangeait dans la colonne de gauche (la colonne finissait 25,4 mm sous le panneau). La rouge : une carte de
+    moins à droite, soit 32,5 mm d'écart réel entre les deux colonnes : DP4 reste rouge, sur les deux colonnes de cartes seules."""
+    def dessiner(c):
+        ligne(c, 200, 56, 'Fiche de synthèse', 16, '#111827', True)
+        aplat(c, 30, 90, 150, 126, '#E2E8F0')     # panneau latéral : deux blocs empilés, pied à 354 pt comme la colonne de gauche
+        aplat(c, 30, 226, 150, 128, '#E2E8F0')
+        for x0, nb in ((200, 3), (380, 2 if rouge else 3)):
+            for i in range(nb):
+                y = 90 + i * 92
+                aplat(c, x0, y, 170, 80, '#F1F5F9')
+                ligne(c, x0 + 12, y + 28, 'Carte %d' % (i + 1), 12, '#111827')
+        aplat(c, 200, 366, 350, 60, '#F1F5F9')
+        ligne(c, 212, 394, 'Carte pleine largeur', 12, '#111827')
+        c.showPage()
+    pdf('colonnes-pleine-largeur-rouge.pdf' if rouge else 'colonnes-pleine-largeur-verte.pdf', dessiner)
+
+
 if __name__ == '__main__':
     for r in (False, True):
         deck(r)
         livret(r)
         colonnes(r)
+        colonnes_pleine_largeur(r)
         cartes_pointillees(r)
         deck_colonnes(not r)
         deck_intercalaire(not r)

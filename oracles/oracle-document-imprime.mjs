@@ -353,13 +353,27 @@ if (!estPdf) {
   const blocsTraversants = (m, A, B) => m.contenu.filter(e => e.type === 'texte'
     && e.spans.some(s => s.bbox[0] >= A.x0 - 1 && s.bbox[0] < B.x0 - 1)
     && e.spans.some(s => s.bbox[0] >= B.x0 - 1 && s.bbox[0] < B.x1)).length;
+  let ecartesACheval = 0;
   for (const m of modele) {
     if (PAGES_LIBRES.has(m.p.n)) continue;
     // TF-2892 : DP4 ne juge que des colonnes de PAGE. Une cellule de tableau (texte ou aplat dont le centre tombe dans un tableau
     // lu par ses traits) n'est pas une colonne : un document à une colonne qui porte un tableau de 3 colonnes rendait 85 et 151 mm
     // d'écart entre ses colonnes de cellules (retour RD-16 du 25/11/2026). DP5 garde tout le contenu : un tableau EST du contenu.
     const dansTableau = e => (m.p.tableaux || []).some(t => contient(t, e.x + e.w / 2, e.y + e.h / 2));
-    const etroits = m.contenu.filter(e => e.w < 0.6 * m.p.largeur && !dansTableau(e)).sort((a, b) => a.x - b.x);
+    const etroits0 = m.contenu.filter(e => e.w < 0.6 * m.p.largeur && !dansTableau(e));
+    // TF-3052 : DP4 ne juge que des colonnes de PAGE, et un bloc à cheval sur deux colonnes n'est la colonne d'aucune. Une carte (ou un paragraphe) de
+    // pleine largeur sous deux colonnes de cartes, étroite de moins de 60 % de la page quand un panneau latéral la resserre, se rangeait dans la colonne
+    // de gauche : les deux colonnes de cartes devenaient une seule, qui finissait sous le panneau (25,0 et 42,8 mm d'écart sans vide réel, fiches des
+    // 24/11 et 05/12/2026). À cheval = couvre au moins la moitié de la largeur de deux autres blocs sans chevauchement entre eux, placés au-dessus ou
+    // au-dessous de lui (un bloc posé DANS le sien, à la même hauteur, n'en fait pas une pleine largeur).
+    const recouvreH = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    const hautDe = (a, b) => a.y + a.h <= b.y + 1 || b.y + b.h <= a.y + 1;
+    const aCheval = e => {
+      const couverts = etroits0.filter(f => f !== e && hautDe(f, e) && recouvreH(e, f) >= 0.5 * f.w);
+      return couverts.some((f1, i) => couverts.slice(i + 1).some(f2 => recouvreH(f1, f2) <= 0));
+    };
+    const etroits = etroits0.filter(e => !aCheval(e)).sort((a, b) => a.x - b.x);
+    ecartesACheval += etroits0.length - etroits.length;
     const colonnes = [];
     for (const e of etroits) {
       const c = colonnes.find(k => Math.min(k.x1, e.x + e.w) - Math.max(k.x0, e.x) > 0.5 * Math.min(k.x1 - k.x0, e.w));
@@ -389,6 +403,8 @@ if (!estPdf) {
       }
     }
   }
+  if (ecartesACheval > 0) NJ.push(`DP4 : ${ecartesACheval} bloc(s) à cheval sur deux colonnes (pleine largeur sous des colonnes de cartes) écarté(s) du calcul des pieds de colonnes, jamais en silence (TF-3052)`);
+  NJ.push('DP4 écarte de ses colonnes le bloc à cheval sur deux colonnes (il couvre au moins la moitié de la largeur de deux blocs sans chevauchement entre eux, placés au-dessus ou au-dessous de lui) : ce qu\'un tel bloc ajoute au pied d\'une colonne n\'est pas un déséquilibre (TF-3052) ; limite : un vrai déséquilibre porté par un seul bloc à cheval ne serait pas vu');
   NJ.push('DP4 écarte de ses colonnes le texte et les aplats des TABLEAUX que PyMuPDF reconnaît à leurs traits ou aplats de cellule (2 lignes et 2 colonnes au moins) ; un tableau SANS trait ni aplat de cellule se reconnaît à ses lignes : au moins 3 textes de deux colonnes qui commencent à la même ordonnée (à 0,3 mm près) en font les colonnes d\'un tableau, non jugées (TF-2892) ; un bloc de texte qui traverse la gouttière (des segments qui commencent dans les deux colonnes, PyMuPDF fusionnant parfois les lignes d\'un tableau sans trait) compte comme une ligne du même tableau, avec les alignements. Limite : deux vraies colonnes de texte dont 3 blocs commencent à la même ordonnée, ou qu\'un bloc relie 3 fois, seraient lues comme un tableau ; des cartes, qui sont des aplats, ne comptent pour aucun des deux');
   NJ.push(`DP4 et DP5 : seuil unique de ${SEUIL_MM} mm, posé entre 19,8 mm (refusé) et 5,3 mm (accepté) des retours du 25 et 28/09/2026 — un réglage de la forge, à réviser sur les retours des produits ; un pied de page courant (numéro de page, élément répété) n'est pas du contenu`);
 }

@@ -634,6 +634,27 @@ const CAS = [
     rouge: [fx('saisie-runtime-rouge.html')],
   },
   {
+    // TF-3049 (Produit-82, RT-126, 05/12/2026) : « à partir de notes », l'exemple d'aide d'un champ de texte libre sans date, rendait FAIL à SA4
+    // (borne basse non câblée). La borne basse ne se cherche plus que sur un champ de date, d'heure ou de nombre, ou quand l'aide cite une date ou
+    // un nombre. La verte porte un texte libre, une zone de texte et une date dont la borne basse citée est câblée (min) : PASS, où le code d'avant
+    // rendait 2 SA4 ; la rouge est la même page sans le min de la date et avec « au minimum 3 caractères » : les deux promesses restent refusées.
+    oracle: 'oracle-saisie.mjs',
+    regles: ['SA4'],
+    verte: [fx('saisie-sa4-verte.html')],
+    rouge: [fx('saisie-sa4-rouge.html')],
+  },
+  {
+    // TF-3063 (Produit-82, RT-128, 05/12/2026) : SA6 accusait un keydown sans lien avec le champ jugé : le motif associait, sur 300 caractères, le
+    // keydown d'un autre composant (Échap d'une visite guidée, champ de conversation) au preventDefault d'un clic voisin. L'accusation exige maintenant
+    // le preventDefault DANS l'appel de l'écouteur, et un écouteur dont la cible atteint un champ de date. La verte reproduit la page Journal (visite
+    // guidée, clic voisin, champ de conversation, écouteur du document filtré sur sa cible) ; la rouge y ajoute un keydown qui confisque la frappe de
+    // chaque champ de date par une boucle forEach sur querySelectorAll : le vrai positif reste refusé.
+    oracle: 'oracle-saisie.mjs',
+    regles: ['SA6'],
+    verte: [fx('saisie-sa6-verte.html')],
+    rouge: [fx('saisie-sa6-rouge.html')],
+  },
+  {
     // TF-1343, mesuré le 23/09/2026 sur un champ « Suffixe du coffre » : le motif
     // [A-Za-z0-9]+(\-[A-Za-z0-9]+)* échappe un tiret HORS d'une classe de caractères — refusé
     // par new RegExp(p, 'v') (SyntaxError). Rejoué dans Chromium 148 : « --!!-- » et « a b »
@@ -1102,6 +1123,18 @@ const CAS = [
     regles: ['DP4'],
     verte: [fx('document-imprime/programme-lignes-fusionnees-verte.pdf')],
     rouge: [fx('document-imprime/colonnes-texte-rouge.pdf')],
+  },
+  {
+    // TF-3052 (retour du 05/12/2026, récidive de TF-1056 à TF-1061) — UNE CARTE DE PLEINE LARGEUR N'EST LA COLONNE D'AUCUNE. Deux fiches du même format
+    // (24/11 et 05/12/2026) rendaient DP4 à 42,8 et 25,0 mm sans vide réel : un panneau latéral, deux colonnes de cartes et, en bas, une carte de la
+    // largeur de la zone principale (moins de 60 % de la page, le panneau la resserrant). L'ancien code la rangeait dans la colonne de gauche, qui
+    // absorbait celle de droite et finissait sous le panneau. La verte reproduit la forme (pieds égaux, 25,4 mm rendus par le code d'avant) ; la rouge
+    // garde le vrai positif : une carte de moins à droite, 32,5 mm d'écart réel entre les deux colonnes, la carte de pleine largeur toujours là.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP4'],
+    verte: [fx('document-imprime/colonnes-pleine-largeur-verte.pdf')],
+    rouge: [fx('document-imprime/colonnes-pleine-largeur-rouge.pdf')],
   },
   {
     // TF-2978 (décision R-58 du 01/12/2026) — UNE BORDURE EN TIRETS N'EST PAS UN APLAT. Sur une carte à fond #EFFDFB, bord de 2 px en tirets #0C7369
@@ -5096,6 +5129,16 @@ if (!OUTILLAGE_DOCUMENT.ok) {
     ligne(de(jouerDP('document-imprime/colonnes-texte-rouge.pdf').json, 'DP4').length === 1 && de(jouerDP('document-imprime/colonnes-tableau-rouge.pdf').json, 'DP4').length === 1,
       'DP4 sens rouge (TF-2892, 3e passe) · les vrais positifs en texte et en cartes+tableau restent refusés : aucun de leurs blocs ne traverse la gouttière');
 
+    // TF-3052 — un bloc à cheval sur deux colonnes n'est la colonne d'aucune : écarté du calcul, et dit au non_juge
+    const pleine = jouerDP('document-imprime/colonnes-pleine-largeur-verte.pdf');
+    ligne(pleine.code === 0 && de(pleine.json, 'DP4').length === 0 && pleine.json.non_juge.some(n => /^DP4 : 1 bloc\(s\) à cheval sur deux colonnes .* écarté\(s\) du calcul des pieds de colonnes, jamais en silence/.test(n)),
+      `DP4 sens vert (TF-3052) · panneau latéral, deux colonnes de cartes aux pieds égaux et une carte de pleine largeur en bas : PASS, la carte à cheval est écartée et le non_juge le compte (obtenu ${pleine.json.verdict}, DP4 ×${de(pleine.json, 'DP4').length}) ; le code d'avant y rendait 25,4 mm`);
+    const pleineR = jouerDP('document-imprime/colonnes-pleine-largeur-rouge.pdf');
+    ligne(pleineR.code === 1 && de(pleineR.json, 'DP4').length === 2 && de(pleineR.json, 'DP4').every(f => /32\.5 mm d'écart/.test(f.msg)),
+      `DP4 sens rouge (TF-3052) · la même page avec une carte de moins à droite reste refusée à 32,5 mm, le pied du panneau et celui de la colonne de gauche face à la colonne de droite : la carte de pleine largeur ne masque pas un vrai écart (obtenu DP4 ×${de(pleineR.json, 'DP4').length} : ${de(pleineR.json, 'DP4').map(f => f.msg.slice(-24)).join(' | ')})`);
+    ligne(pleine.json.non_juge.some(n => /DP4 écarte de ses colonnes le bloc à cheval sur deux colonnes/.test(n) && /un vrai déséquilibre porté par un seul bloc à cheval ne serait pas vu/.test(n)),
+      'DP4 · le non_juge dit qu\'un bloc à cheval est écarté, et la limite qui en découle');
+
     // TF-2978 (décision R-58 du 01/12/2026) — une bordure en tirets est un contour, pas un aplat. Chromium la dessine en centaines de
     // petits polygones remplis, réunis en un tracé par côté dont la boîte, sur une carte à coins arrondis, est celle de la carte : DP2 lisait
     // le texte #0C7369 sur sa propre bordure #0C7369 (1,00:1), et DP1 lisait les côtés étroits d'une carte à coins droits comme des bandeaux.
@@ -6543,6 +6586,291 @@ const jouerNode = (script, argv, options = {}) => {
       `agrégat · --oracle charte-application joue ce seul juge avec ses options (obtenu ${aSeul.json?.oracle} ${aSeul.json?.verdict}, exit ${aSeul.code})`);
   } finally {
     fs.rmSync(dossierEssai, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// ── TF-3049 · SA4 : la borne basse ne se cherche pas dans l'exemple d'aide d'un texte libre ; TF-3063 · SA6 : le keydown se relie au champ jugé ──
+{
+  console.log(String.fromCharCode(10) + 'oracle-saisie SA4 (TF-3049) et SA6 (TF-3063) — une promesse se lit sur son champ, un keydown sur sa cible');
+  const dossierEssai = fs.mkdtempSync(path.join(os.tmpdir(), 'saisie-sa-essai-'));
+  try {
+    const regles = (r) => (r.json?.findings || []).filter(f => f.regle !== '—').map(f => `${f.sev}:${f.regle}`).join(' ');
+    // une page minimale : un champ de date proposé, borné, avec son geste global ; `corps` ajoute des champs, `script` du JS
+    const jouerPage = (nom, corps, script) => {
+      const f = path.join(dossierEssai, nom);
+      fs.writeFileSync(f, `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>essai</title></head><body><main>`
+        + `<label for="depuis">Depuis le</label><input type="date" id="depuis" name="depuis" value="2026-11-05" min="2026-01-01" max="2026-12-05">${corps}</main>`
+        + `<script>document.addEventListener('click', function (ev) { var champ = ev.target.closest ? ev.target.closest('input[type="date"]') : null; if (!champ) return; if (champ.disabled || champ.readOnly) return; try { champ.showPicker(); } catch (e) { } });${script}</script></body></html>`, 'utf8');
+      return jouerNode('oracle-saisie.mjs', [f]);
+    };
+    const sa = (r, regle) => (r.json?.findings || []).filter(f => f.regle === regle && f.sev !== 'info');
+
+    // SA4 — la borne basse suit le type du champ ou la citation d'une date ou d'un nombre
+    const libre = jouerPage('sa4-libre.html', '<label for="n">Note</label><input type="text" id="n" name="note" autocomplete="off" aria-describedby="a"><small id="a">Un résumé à partir de notes.</small>', '');
+    ligne(libre.code === 0 && sa(libre, 'SA4').length === 0,
+      `SA4 sens vert (TF-3049) · « à partir de notes » dans l'aide d'un texte libre : aucune borne basse promise (obtenu ${libre.json?.verdict}, ${regles(libre) || 'aucun écart'})`);
+    const nombre = jouerPage('sa4-nombre.html', '<label for="q">Quantité</label><input type="number" id="q" name="quantite" min="1" max="9" autocomplete="off" aria-describedby="a"><small id="a">Au minimum 3 lots.</small>', '');
+    ligne(nombre.code === 0 && sa(nombre, 'SA4').length === 0,
+      `SA4 sens vert · un champ de nombre dont l'aide promet un minimum et qui porte son min : tenu, PASS (obtenu ${nombre.json?.verdict})`);
+    const nombreR = jouerPage('sa4-nombre-rouge.html', '<label for="q">Quantité</label><input type="number" id="q" name="quantite" max="9" autocomplete="off" aria-describedby="a"><small id="a">Au minimum 3 lots.</small>', '');
+    ligne(nombreR.code === 1 && sa(nombreR, 'SA4').length === 1 && /borne basse/.test(sa(nombreR, 'SA4')[0].msg),
+      `SA4 sens rouge (TF-3049) · le même champ de nombre sans min : la borne basse promise n'est pas câblée, FAIL (obtenu ${nombreR.json?.verdict}, ${regles(nombreR)})`);
+    const texteChiffre = jouerPage('sa4-texte-chiffre.html', '<label for="n">Note</label><input type="text" id="n" name="note" autocomplete="off" aria-describedby="a"><small id="a">Au minimum 12 caractères.</small>', '');
+    ligne(texteChiffre.code === 1 && sa(texteChiffre, 'SA4').length === 1,
+      `SA4 sens rouge · un texte libre dont l'aide cite un nombre dans la suite de l'expression (« au minimum 12 caractères ») reste jugé : un nombre est une borne (obtenu ${texteChiffre.json?.verdict})`);
+    const mois = jouerPage('sa4-mois.html', '<label for="n">Note</label><input type="text" id="n" name="note" autocomplete="off" aria-describedby="a"><small id="a">Notes reçues à partir de janvier.</small>', '');
+    ligne(mois.code === 1 && sa(mois, 'SA4').length === 1,
+      `SA4 sens rouge · une aide qui cite un mois (« à partir de janvier ») cite une date : jugée (obtenu ${mois.json?.verdict})`);
+    const phrase = jouerPage('sa4-phrase.html', '<label for="n">Note</label><input type="text" id="n" name="note" autocomplete="off" aria-describedby="a"><small id="a">Rédigé à partir de notes. Longueur maximale : 120 caractères.</small>', '');
+    ligne(phrase.code === 0 && sa(phrase, 'SA4').length === 0,
+      `SA4 sens vert · un nombre dans la PHRASE SUIVANTE de l'aide n'est pas la suite de l'expression : « à partir de notes. » reste sans borne (obtenu ${phrase.json?.verdict})`);
+
+    // SA6 — le preventDefault doit être dans l'écouteur keydown, et l'écouteur doit atteindre le champ de date
+    const clicVoisin = jouerPage('sa6-clic-voisin.html', '<a id="aide" href="#">Aide</a>',
+      `document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { fermer(); } });\ndocument.getElementById('aide').addEventListener('click', function (ev) { ev.preventDefault(); ouvrir(); });`);
+    ligne(clicVoisin.code === 0 && sa(clicVoisin, 'SA6').length === 0,
+      `SA6 sens vert (TF-3063) · un keydown sans preventDefault suivi d'un clic dont le preventDefault tombe dans les 300 caractères : plus d'accusation (obtenu ${clicVoisin.json?.verdict}, ${regles(clicVoisin)})`);
+    const autreChamp = jouerPage('sa6-autre-champ.html', '<input type="text" id="chat" name="chat" autocomplete="off">',
+      `document.getElementById('chat').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ev.preventDefault(); });`);
+    ligne(autreChamp.code === 0 && sa(autreChamp, 'SA6').length === 0,
+      `SA6 sens vert · le keydown du champ de conversation retient Entrée sur SON champ : le champ de date n'est pas visé (obtenu ${autreChamp.json?.verdict})`);
+    const alias = jouerPage('sa6-alias.html', '<input type="text" id="chat" name="chat" autocomplete="off">',
+      `var zone = document.querySelector('#chat');\nzone.addEventListener('keydown', function (ev) { ev.preventDefault(); });`);
+    ligne(alias.code === 0 && sa(alias, 'SA6').length === 0,
+      `SA6 sens vert · la cible passe par une variable (« var zone = document.querySelector('#chat') ») : elle est suivie jusqu'au champ de conversation (obtenu ${alias.json?.verdict})`);
+    const globalFiltre = jouerPage('sa6-global-filtre.html', '<input type="text" id="chat" name="chat" autocomplete="off">',
+      `document.addEventListener('keydown', function (ev) { if (!ev.target.closest('#chat')) return; ev.preventDefault(); });`);
+    ligne(globalFiltre.code === 0 && sa(globalFiltre, 'SA6').length === 0,
+      `SA6 sens vert · un écouteur du document filtré sur la cible de l'événement (le champ de conversation) ne vise pas le champ de date (obtenu ${globalFiltre.json?.verdict})`);
+    const globalNu = jouerPage('sa6-global-nu.html', '',
+      `document.addEventListener('keydown', function (ev) { ev.preventDefault(); });`);
+    ligne(globalNu.code === 1 && sa(globalNu, 'SA6').length === 1 && /sur « document »/.test(sa(globalNu, 'SA6')[0].msg),
+      `SA6 sens rouge · un écouteur du document sans filtre sur la cible confisque la frappe du champ de date : refusé (obtenu ${globalNu.json?.verdict}, ${regles(globalNu)})`);
+    const globalSurDate = jouerPage('sa6-global-date.html', '',
+      `document.addEventListener('keydown', function (ev) { if (ev.target.matches('input[type="date"]')) ev.preventDefault(); });`);
+    ligne(globalSurDate.code === 1 && sa(globalSurDate, 'SA6').length === 1,
+      `SA6 sens rouge · un écouteur du document filtré SUR le champ de date reste refusé : le filtre nomme le champ jugé (obtenu ${globalSurDate.json?.verdict})`);
+    const parId = jouerPage('sa6-par-id.html', '',
+      `document.getElementById('depuis').addEventListener('keydown', (ev) => { ev.preventDefault(); });`);
+    ligne(parId.code === 1 && sa(parId, 'SA6').length === 1 && /sur « document\.getElementById\('depuis'\) »/.test(sa(parId, 'SA6')[0].msg),
+      `SA6 sens rouge · le keydown posé par getElementById sur le champ de date lui-même : refusé, la cible est nommée (obtenu ${parId.json?.verdict})`);
+    const parForme = jouerPage('sa6-par-ancetre.html', '',
+      `var f = document.querySelector('main');\nf.addEventListener('keydown', function (ev) { ev.preventDefault(); });`);
+    ligne(parForme.code === 1 && sa(parForme, 'SA6').length === 1,
+      `SA6 sens rouge · le keydown d'un conteneur du champ de date, sans filtre sur la cible : refusé, la frappe remonte jusqu'à lui (obtenu ${parForme.json?.verdict})`);
+    const inconnue = jouerPage('sa6-inconnue.html', '',
+      `function brancher(el) { el.addEventListener('keydown', function (ev) { ev.preventDefault(); }); }`);
+    ligne(inconnue.code === 0 && sa(inconnue, 'SA6').length === 1 && sa(inconnue, 'SA6')[0].sev === 'avertissement' && /ne se détermine pas/.test(sa(inconnue, 'SA6')[0].msg),
+      `SA6 · une cible qu'aucune lecture du fichier ne détermine (paramètre d'une fonction) est un AVERTISSEMENT, jamais un FAIL ni un silence (obtenu ${inconnue.json?.verdict}, ${regles(inconnue)})`);
+  } finally {
+    fs.rmSync(dossierEssai, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// ── TF-3064 · la file des lanceurs ; TF-3068 · un plantage n'est pas un délai ; TF-3070 · la session du lanceur atteint les oracles de la version servie ──
+// Le 05/12/2026 (RT-129, RT-133, RT-137 de Produit-82) : 35 écrans d'un lot non critiqués quand 3 autres lots tournaient (6,5 à 10 minutes par écran, render_page en
+// SKIP au-delà de 2 lanceurs), un état d'écran non jugé parce que render_page avait planté sur la copie de rendu alors que la page servie rendait PASS, et un écran
+// connecté qui ne pouvait pas obtenir de PASS parce qu'un oracle lisait sa page publique. Le bloc joue la file à l'unité (deux sens, avec et sans file), le lanceur
+// de bout en bout avec un faux render_page.py (plantage, plantage de la copie seule, plantage unique, délai, largeur unique) et la session sur un serveur local.
+{
+  console.log(String.fromCharCode(10) + 'lib/file-lanceurs.mjs (TF-3064) — les lanceurs de navigateur se sérialisent au lieu de se couper');
+  const { prendrePlace, direFile, placesDeLaFile } = await import('./lib/file-lanceurs.mjs');
+  const dossierB = fs.mkdtempSync(path.join(os.tmpdir(), 'file-lanceurs-'));
+  const dossierFile = path.join(dossierB, 'file');
+  const envFile = (places, plus = {}) => ({ FORGE_DESIGN_LANCEURS: String(places), FORGE_DESIGN_FILE_DIR: dossierFile, ...plus });
+  const attendreFin = (cmd, argv, env) => new Promise(ok => { const p = spawn(cmd, argv, { env: { ...process.env, ...env }, stdio: 'ignore' }); p.on('close', c => ok(c)); p.on('error', () => ok(-1)); });
+  try {
+    ligne(placesDeLaFile({}) === 2 && placesDeLaFile({ FORGE_DESIGN_LANCEURS: '0' }) === 0 && placesDeLaFile({ FORGE_DESIGN_LANCEURS: '5' }) === 5 && placesDeLaFile({ FORGE_DESIGN_LANCEURS: 'deux' }) === 2 && placesDeLaFile({ FORGE_DESIGN_LANCEURS: '-1' }) === 2,
+      'places · 2 par défaut (la mesure du 05/12 : au-delà de 2 lanceurs, render_page rend SKIP), FORGE_DESIGN_LANCEURS la règle, 0 supprime la file, une valeur illisible garde le défaut');
+    const a = prendrePlace({ env: envFile(2) });
+    const b = prendrePlace({ env: envFile(2) });
+    ligne(a.place === 0 && b.place === 1 && a.attenteS === 0 && fs.readdirSync(dossierFile).length === 2,
+      `prise · deux lanceurs, deux places distinctes, sans attente (obtenu ${a.place} et ${b.place}, ${fs.readdirSync(dossierFile).length} fichier(s))`);
+    const t0 = Date.now();
+    const c = prendrePlace({ env: envFile(2, { FORGE_DESIGN_ATTENTE_FILE_S: '1' }) });
+    ligne(c.sansPlace && c.place === null && Date.now() - t0 >= 900 && /SATURÉE/.test(direFile(c) || '') && fs.readdirSync(dossierFile).length === 2,
+      `file pleine · un troisième lanceur attend son tour, puis démarre SANS place au bout de l'attente maximale et le dit (${Math.round((Date.now() - t0) / 100) / 10} s ; « ${(direFile(c) || '').slice(0, 70)}… »)`);
+    a.relacher();
+    const d = prendrePlace({ env: envFile(2) });
+    ligne(d.place === 0 && !d.sansPlace, `file pleine · la place rendue est reprise par le lanceur suivant (obtenu place ${d.place})`);
+    b.relacher(); d.relacher(); d.relacher();
+    ligne(fs.readdirSync(dossierFile).length === 0, 'relâchement · toutes les places rendues, le dossier de la file est vide ; relâcher deux fois ne retire rien d\'un autre');
+    // une place dont le propriétaire a disparu est reprise (une session tuée ne bloque personne)
+    const mort = spawnSync(process.execPath, ['--version'], { encoding: 'utf8' });
+    fs.writeFileSync(path.join(dossierFile, 'place-0.json'), JSON.stringify({ pid: mort.pid, debut_ms: Date.now() }));
+    const e = prendrePlace({ env: envFile(1) });
+    ligne(e.place === 0 && e.reprises.includes(0) && /reprise/.test(direFile(e) || ''), `reprise · une place dont le PID n'existe plus est reprise et la reprise est dite (obtenu place ${e.place}, reprises ${e.reprises.join(',') || 'aucune'})`);
+    e.relacher();
+    fs.writeFileSync(path.join(dossierFile, 'place-0.json'), JSON.stringify({ pid: process.pid, debut_ms: Date.now() - 7200 * 1000 }));
+    const f = prendrePlace({ env: envFile(1), ageMaxS: 900 });
+    ligne(f.place === 0 && f.reprises.includes(0), `reprise · une place prise depuis 2 h par un PID encore vivant (PID réutilisé, session figée) est reprise au-delà de l'âge maximal (obtenu place ${f.place})`);
+    f.relacher();
+    const nue = prendrePlace({ env: envFile(0) });
+    ligne(nue.place === null && !nue.sansPlace && direFile(nue) === null && fs.readdirSync(dossierFile).length === 0, 'sans file · FORGE_DESIGN_LANCEURS=0 : aucune place, aucun fichier, rien à dire');
+
+    // Deux sens, entre PROCESSUS : 4 lanceurs de 700 ms à 1 place ne se recouvrent jamais ; sans file, ils se recouvrent (le comportement d'avant)
+    const enfant = fx('file-lanceurs-enfant.mjs');
+    const intervalles = async (places) => {
+      const journal = path.join(dossierB, `journal-${places}.jsonl`);
+      await Promise.all([1, 2, 3, 4].map(() => attendreFin(process.execPath, [enfant, journal, '700'], envFile(places))));
+      return fs.readFileSync(journal, 'utf8').trim().split('\n').map(l => JSON.parse(l)).sort((x, y) => x.debut - y.debut);
+    };
+    const avecFile = await intervalles(1);
+    const sansFile = await intervalles(0);
+    const seRecouvrent = l => l.some((x, i) => i > 0 && x.debut < l[i - 1].fin);
+    ligne(avecFile.length === 4 && !seRecouvrent(avecFile) && avecFile.at(-1).fin - avecFile[0].debut >= 4 * 700 - 50,
+      `sens vert · 4 lanceurs simultanés à 1 place : AUCUN recouvrement, ils s'enchaînent (${avecFile.length} intervalles, durée totale ${avecFile.at(-1).fin - avecFile[0].debut} ms pour 4 × 700 ms)`);
+    ligne(sansFile.length === 4 && seRecouvrent(sansFile),
+      `sens rouge · les mêmes 4 lanceurs sans file se recouvrent (le comportement d'avant, qui coupait les lanceurs à plus de 2) : ${sansFile.filter((x, i) => i > 0 && x.debut < sansFile[i - 1].fin).length} recouvrement(s)`);
+
+    // Le lanceur de bout en bout, avec un faux render_page.py et un faux oracle-a11y.py dans un faux dossier personnel
+    if (!OUTILLAGE_RENDU.ok) {
+      console.log(`  SKIP  outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+      sautes.push('lanceur sous charge de bout en bout');
+    } else {
+      const maison = path.join(dossierB, 'maison');
+      for (const [source, cible] of [
+        ['faux-render-page.py', ['.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py']],
+        ['faux-oracle-a11y.py', ['.claude', 'skills', 'quality-oracles', 'scripts', 'oracle-a11y.py']],
+      ]) {
+        const dest = path.join(maison, ...cible);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(fx(source), dest);
+      }
+      // la page jugée est une COPIE : le faux render_page.py écrit ses captures à côté de la page qu'on lui passe, dont celle du rejeu sur la page servie
+      const page = path.join(dossierB, 'rendu-l2-verte.html');
+      fs.copyFileSync(fx('rendu-l2-verte.html'), page);
+      let numero = 0;
+      const jouerRendu = (env, plus = [], delaiMax = 240) => {
+        const trace = path.join(dossierB, `trace-${++numero}.jsonl`);
+        const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), page, '--rendu', ...plus, '--json-only'], {
+          encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: delaiMax * 1000,
+          env: { ...process.env, USERPROFILE: maison, HOME: maison, PYTHONUTF8: '1', FORGE_DESIGN_LANCEURS: '0', FAUX_RENDU_MANQUE: '', FAUX_RENDU_MANQUE_AVANT: '', FAUX_RENDU_MANQUE_APRES: '', FAUX_RENDU_TRACE: trace, ...env },
+        });
+        const lancements = fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+        return { code: r.status, json: lireJson(r), lancements };
+      };
+      const rendusDe = j => (j?.oracles || []).filter(o => /^render_page/.test(o.oracle));
+      const surCopie = l => l.filter(x => /forge-design-rendu-/.test(x.page)).length;
+
+      // TF-3068 — plantage sur la COPIE seulement : rejoué sur la copie, puis sur la page servie, qui rend PASS
+      const copie = jouerRendu({ FAUX_RENDU_PLANTE_COPIE: '1' });
+      const rc = rendusDe(copie.json);
+      ligne(copie.code === 0 && rc.length === 2 && rc.every(o => o.verdict === 'PASS') && surCopie(copie.lancements) === 4 && copie.lancements.length - surCopie(copie.lancements) === 2,
+        `TF-3068 sens vert · render_page plante sur la copie de rendu, la page servie passe : chaque rendu est rejoué (2 essais sur la copie) puis rendu sur la page servie, PASS au lieu de SKIP, exit 0 (obtenu ${rc.map(o => o.verdict).join('/')}, ${surCopie(copie.lancements)} lancements sur la copie, ${copie.lancements.length - surCopie(copie.lancements)} sur la page servie, exit ${copie.code})`);
+      ligne(rc.every(o => (o.non_juge || []).some(n => /a planté sur la copie de rendu \(exit 1, 2 essai\(s\)/.test(n) && /le verdict ci-dessous est celui de la PAGE SERVIE/.test(n))),
+        'TF-3068 · le non_juge de chaque rendu dit le plantage, le nombre d\'essais, et que le verdict est celui de la page servie, sans les neutralisations de la copie');
+
+      // TF-3068 — plantage partout : SKIP motivé, le motif est un PLANTAGE et non un délai, après tous les rejeux
+      const partout = jouerRendu({ FAUX_RENDU_PLANTE: '1' });
+      const rp = rendusDe(partout.json);
+      ligne(partout.code === 2 && partout.json?.verdict === 'SKIP' && rp.length === 2 && rp.every(o => o.verdict === 'SKIP' && /^plantage de render_page\.py \(exit 1, 2 essai\(s\), rejoué sur la page servie\)/.test(o.raison) && !/délai/.test(o.raison))
+        && partout.lancements.length === 8,
+        `TF-3068 sens rouge · render_page plante partout : SKIP motivé « plantage de render_page.py », jamais « délai », après 2 essais sur la copie et 2 sur la page servie par rendu (8 lancements), exit 2 (obtenu ${rp.map(o => o.verdict).join('/')}, ${partout.lancements.length} lancements, exit ${partout.code})`);
+      ligne(rp.every(o => /PlaywrightContextManager/.test(o.raison)), 'TF-3068 · la raison du SKIP porte la dernière ligne d\'erreur de render_page.py : la cause se lit sans rejouer');
+
+      // TF-3068 — plantage unique : le rejeu suffit
+      const unique = jouerRendu({ FAUX_RENDU_PLANTE_UNE_FOIS: '1', FAUX_RENDU_COMPTEUR: path.join(dossierB, 'compteur.txt') });
+      const ru = rendusDe(unique.json);
+      ligne(unique.code === 0 && ru.length === 2 && ru.every(o => o.verdict === 'PASS') && unique.lancements.length === 3
+        && ru.some(o => (o.non_juge || []).some(n => /a planté 1 fois sur 2 essai\(s\), puis rendu son verdict au rejeu/.test(n))),
+        `TF-3068 sens vert · un plantage unique se rejoue : le rendu planté une fois rend son verdict au deuxième essai, le non_juge le dit (obtenu ${ru.map(o => o.verdict).join('/')}, ${unique.lancements.length} lancements)`);
+
+      // TF-3068 — le dépassement de délai reste un autre motif, et ne se rejoue pas
+      const pidsMuet = path.join(dossierB, 'muet.pids');
+      const muet = jouerRendu({ FAUX_RENDU_SANS_VERDICT: '1', FAUX_RENDU_PID_FICHIER: pidsMuet, FORGE_DESIGN_DELAI_S: '4', FORGE_DESIGN_GRACE_S: '2' }, [], 150);
+      const rm = rendusDe(muet.json);
+      ligne(muet.code === 2 && rm.length === 2 && rm.every(o => o.verdict === 'SKIP' && /^dépassement de délai — render_page\.py : aucun verdict après 4 s/.test(o.raison) && !/plantage/.test(o.raison)),
+        `TF-3068 · un render_page muet rend « dépassement de délai », jamais « plantage » (obtenu ${rm.map(o => (o.raison || '').slice(0, 40)).join(' | ')})`);
+      for (const pid of (fs.existsSync(pidsMuet) ? fs.readFileSync(pidsMuet, 'utf8').split(/\r?\n/).filter(Boolean).map(Number) : [])) { try { process.kill(pid, 'SIGKILL'); } catch { /* déjà arrêté */ } }
+
+      // TF-3064 — une seule largeur
+      const unL = jouerRendu({}, ['--largeur-unique', '1440']);
+      const largeursPassees = unL.lancements.map(x => x.options[x.options.indexOf('--widths') + 1]);
+      ligne(unL.code === 0 && largeursPassees.length === 2 && largeursPassees.every(w => w === '1440') && unL.json?.grille_rendu?.reduite === true
+        && JSON.stringify(unL.json?.grille_rendu?.largeurs) === '[1440]' && unL.json.grille_rendu.non_rendues.length > 0 && !unL.json.grille_rendu.non_rendues.includes(1440)
+        && (unL.json?.non_juge || []).some(n => /^grille de rendu RÉDUITE à 1440 px \(--largeur-unique, TF-3064\) : les largeurs .* px ne sont PAS rendues/.test(n) && /n'est pas un PASS de la grille entière/.test(n)),
+        `TF-3064 sens vert · --largeur-unique 1440 : render_page n'est lancé qu'à 1440 px (${largeursPassees.join(', ')}), la grille réduite et les largeurs non rendues sont DITES au verdict et au non_juge (non rendues : ${(unL.json?.grille_rendu?.non_rendues || []).join(',')})`);
+      const pleine = jouerRendu({});
+      ligne(pleine.code === 0 && pleine.lancements.every(x => x.options[x.options.indexOf('--widths') + 1].split(',').length > 1) && !pleine.json?.grille_rendu?.reduite,
+        'TF-3064 sens rouge · sans l\'option, la grille entière est rendue et le verdict ne se dit pas réduit (rien n\'a changé pour qui ne la demande pas)');
+      const refusLargeur = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), page, '--largeur-unique', '12', '--json-only'], { encoding: 'utf8', env: { ...process.env, FORGE_DESIGN_LANCEURS: '0' } });
+      const jr = lireJson(refusLargeur);
+      ligne(refusLargeur.status === 2 && jr?.verdict === 'SKIP' && (jr.non_juge || []).some(n => /--largeur-unique « 12 » refusé/.test(n)),
+        `TF-3064 · une largeur absurde (12 px) est refusée, SKIP exit 2, rien n'est jugé (obtenu exit ${refusLargeur.status}, ${jr?.verdict})`);
+    }
+
+    // TF-3070 — la session du lanceur atteint faits-commerciaux ; les sources lues par adresse se déclarent hors session
+    console.log(String.fromCharCode(10) + 'lib/lire-page-servie.mjs (TF-3070) — l\'état de connexion du lanceur atteint les oracles de la version servie');
+    const http = await import('node:http');
+    const publique = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Connexion</title></head><body><main><h1>Connexion requise</h1></main></body></html>';
+    const privee = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Ecran</title></head><body><main><h1>Mon espace</h1><p>Note moyenne : 4,8/5 sur 127 avis clients</p><p>Plus que 3 en stock</p></main></body></html>';
+    const serveur = http.createServer((req, rep) => {
+      const connecte = /(?:^|;\s*)session=ok(?:;|$)/.test(req.headers.cookie || '');
+      if (req.url === '/ecran') { rep.writeHead(connecte ? 200 : 401, { 'content-type': 'text/html; charset=utf-8' }); rep.end(connecte ? privee : publique); return; }
+      if (req.url === '/valeur') { rep.writeHead(connecte ? 200 : 401, { 'content-type': 'text/html; charset=utf-8' }); rep.end(connecte ? fs.readFileSync(fx('valeur-affichee/verte.html'), 'utf8') : publique); return; }
+      if (req.url === '/composition.css') { rep.writeHead(200, { 'content-type': 'text/css' }); rep.end('.carte { color: #111 }'); return; }
+      rep.writeHead(404); rep.end();
+    });
+    await new Promise(ok => serveur.listen(0, '127.0.0.1', ok));
+    try {
+      const adresse = `http://127.0.0.1:${serveur.address().port}`;
+      const ecrireEtat = (nom, cookies) => { const f = path.join(dossierB, nom); fs.writeFileSync(f, JSON.stringify({ cookies, origins: [] }), 'utf8'); return f; };
+      const cookieOk = { name: 'session', value: 'ok', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' };
+      const etat = ecrireEtat('etat-ok.json', [cookieOk]);
+      const etatAutreHote = ecrireEtat('etat-autre.json', [{ ...cookieOk, domain: 'autre.exemple' }]);
+      const etatPerime = ecrireEtat('etat-perime.json', [{ ...cookieOk, expires: 1000 }]);
+      const asynchrone = (script, argv, env = {}) => new Promise(ok => {
+        const p = spawn(process.execPath, [path.join(ici, script), ...argv, '--json-only'], { env: { ...process.env, FORGE_DESIGN_LANCEURS: '0', ...env } });
+        let sortie = ''; p.stdout.on('data', d => { sortie += d; }); p.on('close', code => { let json = null; try { json = JSON.parse(sortie.trim()); } catch { /* illisible */ } ok({ code, json }); });
+      });
+      const fc = args => asynchrone('oracle-faits-commerciaux.mjs', [`${adresse}/ecran`, ...args]);
+      const sans = await fc([]);
+      ligne(sans.code === 2 && sans.json?.verdict === 'SKIP' && /page non servie.* répond 401/.test(sans.json?.motif || ''),
+        `TF-3070 sens rouge · sans session, l'écran réservé répond 401 : SKIP, la page publique n'est pas jugée (obtenu ${sans.json?.verdict}, « ${(sans.json?.motif || '').slice(0, 60)} »)`);
+      const avec = await fc(['--etat-connexion', etat]);
+      ligne(avec.code === 0 && avec.json?.verdict === 'PASS' && (avec.json.findings || []).filter(f => f.a_confirmer).length >= 2
+        && (avec.json.non_juge || []).some(n => /^session relayée \(TF-3070\)/.test(n) && /localStorage/.test(n)),
+        `TF-3070 sens vert · avec l'état de connexion, l'écran réservé est LU : PASS et ses faits commerciaux à confirmer sont relevés (${(avec.json?.findings || []).filter(f => f.a_confirmer).length}), la limite des cookies est dite (obtenu ${avec.json?.verdict}, exit ${avec.code})`);
+      const autreHote = await fc(['--etat-connexion', etatAutreHote]);
+      const perime = await fc(['--etat-connexion', etatPerime]);
+      ligne(autreHote.code === 2 && autreHote.json?.verdict === 'SKIP' && perime.code === 2 && perime.json?.verdict === 'SKIP',
+        `TF-3070 sens rouge · un cookie d'un autre hôte, ou périmé, n'ouvre pas l'écran : SKIP (obtenu ${autreHote.json?.verdict} / ${perime.json?.verdict})`);
+      const illisible = await fc(['--etat-connexion', path.join(dossierB, 'absent.json')]);
+      ligne(illisible.code === 2 && illisible.json?.verdict === 'SKIP' && /état de connexion illisible/.test(illisible.json?.motif || ''),
+        `TF-3070 porte · un état introuvable est un SKIP motivé, jamais une lecture sans session (obtenu « ${(illisible.json?.motif || '').slice(0, 100)} »)`);
+
+      // oracle-valeur-affichee lit lui aussi la page servie : même session, même refus sans elle
+      const declaration = fx('valeur-affichee/verte.json');
+      const vaSans = await asynchrone('oracle-valeur-affichee.mjs', [`${adresse}/valeur`, '--declaration', declaration]);
+      const vaAvec = await asynchrone('oracle-valeur-affichee.mjs', [`${adresse}/valeur`, '--declaration', declaration, '--etat-connexion', etat]);
+      ligne(vaSans.code === 2 && vaSans.json?.verdict === 'SKIP' && (vaSans.json.findings || []).some(f => f.regle === 'VA0' && /répond 401/.test(f.msg))
+        && vaAvec.code === 0 && vaAvec.json?.verdict === 'PASS' && (vaAvec.json.non_juge || []).some(n => /^session relayée \(TF-3070\)/.test(n)),
+        `TF-3070 · oracle-valeur-affichee : sans session l'écran réservé répond 401 et rend SKIP, avec l'état de connexion il est LU et PASS (obtenu ${vaSans.json?.verdict} / ${vaAvec.json?.verdict}${vaAvec.json?.verdict === 'PASS' ? '' : ` « ${((vaAvec.json?.findings || [])[0]?.msg || '').slice(0, 80)} »`})`);
+
+      // à travers le lanceur : --instance + --etat-connexion
+      const cibleFichier = fx('saisie-verte.html');
+      const viaLanceur = (plus) => asynchrone('run-oracles-design.mjs', [cibleFichier, '--oracle', 'faits-commerciaux', '--instance', `${adresse}/ecran`, ...plus]);
+      const lSans = await viaLanceur([]);
+      const lAvec = await viaLanceur(['--etat-connexion', etat]);
+      const instanceDe = j => (j?.oracles || []).filter(o => o.oracle === 'oracle-faits-commerciaux').at(-1);
+      ligne(lSans.json?.verdict === 'SKIP' && lSans.code === 2 && instanceDe(lSans.json)?.verdict === 'SKIP'
+        && lAvec.json?.verdict === 'PASS' && lAvec.code === 0 && instanceDe(lAvec.json)?.verdict === 'PASS' && instanceDe(lAvec.json)?.a_confirmer >= 2,
+        `TF-3070 · run-oracles-design --instance … --etat-connexion … : faits-commerciaux reçoit la session (PASS exit 0, ${instanceDe(lAvec.json)?.a_confirmer} fait(s) à confirmer) ; sans elle, le même écran est SKIP exit 2 (obtenu ${lSans.json?.verdict} / ${lAvec.json?.verdict})`);
+
+      // les sources lues par adresse (composition, charte, maquette) ne reçoivent pas l'état : elles se déclarent HORS SESSION
+      const hors = await asynchrone('run-oracles-design.mjs', [cibleFichier, '--oracle', 'composition', '--composition', `${adresse}/composition.css`, '--etat-connexion', etat]);
+      ligne((hors.json?.non_juge || []).some(n => /^oracle-composition : HORS SESSION — la source http:\/\/127\.0\.0\.1:\d+\/composition\.css est lue SANS l'état de connexion/.test(n)),
+        'TF-3070 · une composition lue par adresse ne reçoit pas l\'état de connexion : l\'oracle se déclare HORS SESSION au non_juge, à voix haute');
+      const horsFichier = await asynchrone('run-oracles-design.mjs', [cibleFichier, '--oracle', 'composition', '--composition', fx('saisie-verte.html'), '--etat-connexion', etat]);
+      ligne(!(horsFichier.json?.non_juge || []).some(n => /HORS SESSION/.test(n)),
+        'TF-3070 sens vert · une composition donnée par un fichier n\'a pas de session à relayer : aucune déclaration HORS SESSION en trop');
+    } finally {
+      serveur.close();
+      serveur.closeAllConnections?.();
+    }
+  } finally {
+    fs.rmSync(dossierB, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 

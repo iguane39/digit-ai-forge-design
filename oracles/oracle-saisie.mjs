@@ -91,6 +91,8 @@ const NON_JUGE = [
   'SA8 : présence de autocomplete ou d\'inputmode seulement — ni la justesse du jeton (email, tel, one-time-code…) ni celle du mode (numeric, decimal…) ; les champs date, couleur, curseur, liste et zone de texte sont hors règle',
   'pertinence métier du motif pattern une fois compilé sous v (est-ce la bonne contrainte, ex. un IBAN vs un simple alphanumérique) — la compilation est décidable sur le fichier, la justesse métier non, même logique que la valeur proposée (SA2)',
   'pattern posé par le JS inline sur la propriété .pattern plutôt que par l\'attribut HTML statique — non tracé, comme le reste de l\'oracle ne trace que value/valueAsDate/valueAsNumber/defaultValue posés par le JS',
+  'SA4 borne basse : promise par l\'aide d\'un champ qui n\'est ni une date, ni une heure, ni un nombre, elle ne se juge que si l\'aide cite un chiffre, une date ou un mois dans la suite de l\'expression, jusqu\'à la fin de la phrase (TF-3049) ; « à partir de notes » dans un texte libre n\'annonce aucune borne',
+  'SA6 keydown : la cible de l\'écouteur se lit sur le fichier (document, getElementById, querySelector, variable, boucle forEach) ; une cible qu\'aucune lecture ne détermine (paramètre d\'une fonction, élément passé par un autre script) donne un avertissement, et un écouteur du document filtré sur la cible de l\'événement n\'est accusé que si son filtre nomme un champ temporel (TF-3063) ; un attribut onkeydown écrit dans le HTML n\'est pas lu',
 ];
 
 // SA7 dépend du support du drapeau v par CE Node (ECMAScript 2024, Node ≥ 20). Un Node plus
@@ -232,8 +234,16 @@ const PROMESSES = [
   { quoi: 'borne haute',
     motif: /jusqu(?:'|’)(?:à|au) aujourd|au plus tard|jamais dans le futur|aucune date future|pas de date future|au maximum|ne peut d[ée]passer/i,
     tenue: el => at(el, 'max').trim() !== '' },
+  // TF-3049 : « à partir de notes » dans l'aide d'un champ de texte libre n'annonce aucune borne. La promesse ne se lit que sur un champ de date,
+  // d'heure ou de nombre, ou quand l'aide cite une date ou un nombre dans la suite de l'expression, jusqu'à la fin de la phrase.
   { quoi: 'borne basse',
     motif: /au plus t[ôo]t|à partir (?:de|du) |pas avant|au minimum/i,
+    portee: (el, aide, m) => {
+      const t = typeDe(el);
+      if (TEMPORELS.has(t) || NUMERIQUES.has(t)) return true;
+      const suite = m[0] + aide.slice(m.index + m[0].length).split(/[.;!?\n]/)[0];
+      return /\d|janvier|f[ée]vrier|mars|avril|\bmai\b|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre|aujourd|demain|\bhier\b/i.test(suite);
+    },
     tenue: el => at(el, 'min').trim() !== '' },
 ];
 
@@ -303,7 +313,9 @@ for (const tree of TOUS_ARBRES) {
     const aide = [libelleDe(el), aideDe(el)].join(' ');
     if (!aide.trim()) continue;
     for (const p of PROMESSES) {
-      if (!p.motif.test(aide)) continue;
+      const trouve = p.motif.exec(aide);
+      if (!trouve) continue;
+      if (p.portee && !p.portee(el, aide, trouve)) continue;
       if (p.tenue(el)) continue;
       add('bloquant', 'SA4',
         `champ « ${nomDe(el)} » : l'aide promet une ${p.quoi} qui n'est pas câblée dans le champ — une promesse non câblée n'existe pas (loi transverse n° 1)`,
@@ -380,10 +392,127 @@ if (temporelsSansMotif.length && !gesteGlobal) {
 }
 
 // ── SA6 · ATTEIGNABLE (clavier) — volet porté par le JS ────────────────────
-if (temporels.length && /addEventListener\(\s*['"]keydown['"][\s\S]{0,300}?preventDefault\s*\(/.test(JS)) {
-  add('bloquant', 'SA6',
-    'un écouteur keydown appelle preventDefault() alors que le document porte des champs temporels : la frappe au clavier est confisquée (Tab n\'ouvre rien, Échap ferme et le champ reste éditable)',
-    'JS inline');
+// TF-3063 : l'ancien motif cherchait un preventDefault dans les 300 caractères qui suivent un keydown, et accusait la touche Échap d'une visite
+// guidée ou le champ de conversation d'un autre composant avec le preventDefault d'un clic voisin. L'accusation exige maintenant que le
+// preventDefault soit DANS l'appel de l'écouteur keydown (parenthèses appariées) et que la cible de l'écouteur atteigne un champ temporel jugé :
+// le champ lui-même, un élément qui le contient, ou le document entier sans filtre sur la cible de l'événement.
+const MOTS_GLOBAUX = /^(?:document|window|globalThis|document\.body|document\.documentElement|body)$/;
+const TYPES_TEMPORELS = /['"\[=]\s*(?:date|time|month|week|datetime-local)\b/i;
+
+// index de la parenthèse fermante qui apparie celle de `debut`, en sautant chaînes et commentaires ; -1 si introuvable
+function finAppel(src, debut) {
+  let prof = 0;
+  for (let i = debut; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === '\'' || c === '`') { for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++; continue; }
+    if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2); if (i < 0) return -1; i++; continue; }
+    if (c === '(') prof++;
+    else if (c === ')') { prof--; if (prof === 0) return i; }
+  }
+  return -1;
+}
+
+// l'expression qui précède le point d'index `point` : `document.getElementById('x')`, `champ`, `form.querySelector(...)`
+function expressionAvant(src, point) {
+  let i = point;
+  while (i > 0) {
+    const c = src[i - 1];
+    if (c === ')' || c === ']') {
+      const ouv = c === ')' ? '(' : '[';
+      let prof = 0, j = i - 1;
+      for (; j >= 0; j--) { if (src[j] === c) prof++; else if (src[j] === ouv) { prof--; if (prof === 0) break; } }
+      if (j < 0) break;
+      i = j;
+      continue;
+    }
+    if (/[\w$.?]/.test(c)) { i--; continue; }
+    break;
+  }
+  return src.slice(i, point).replace(/\s+/g, '');
+}
+
+// ce que désigne l'expression : { genre: 'global' | 'id' | 'selecteur' | 'inconnu', valeur }
+function viser(expr, prof = 0) {
+  if (MOTS_GLOBAUX.test(expr)) return { genre: 'global', valeur: expr };
+  let m = /getElementById\(\s*['"`]([^'"`]+)['"`]\s*\)/.exec(expr);
+  if (m) return { genre: 'id', valeur: m[1] };
+  // le sélecteur peut porter l'autre sorte de guillemet : 'input[type="date"]'
+  m = /querySelector(?:All)?\(\s*(['"`])((?:(?!\1)[^\\]|\\.)+)\1\s*\)/.exec(expr);
+  if (m) return { genre: 'selecteur', valeur: m[2] };
+  m = /getElementsByClassName\(\s*['"`]([^'"`]+)['"`]/.exec(expr);
+  if (m) return { genre: 'selecteur', valeur: '.' + m[1] };
+  m = /getElementsByName\(\s*['"`]([^'"`]+)['"`]/.exec(expr);
+  if (m) return { genre: 'selecteur', valeur: `[name="${m[1]}"]` };
+  m = /getElementsByTagName\(\s*['"`]([^'"`]+)['"`]/.exec(expr);
+  if (m) return { genre: 'selecteur', valeur: m[1] };
+  if (prof < 4 && /^[A-Za-z_$][\w$]*$/.test(expr)) {
+    const cle = echapper(expr);
+    const al = new RegExp(`\\b(?:var|let|const)\\s+${cle}\\s*=\\s*([^;\\n]+)`).exec(JS);
+    if (al) return viser(al[1].replace(/\s+/g, ''), prof + 1);
+    // paramètre d'un forEach : `champs.forEach(c => c.addEventListener(...))` ou `forEach(function (c) { ... })`
+    const fe = new RegExp(`\\.forEach\\(\\s*(?:function\\s*)?\\(?\\s*${cle}\\b`).exec(JS);
+    if (fe) return viser(expressionAvant(JS, fe.index), prof + 1);
+  }
+  return { genre: 'inconnu', valeur: expr };
+}
+
+// 'direct' (la cible EST un champ temporel), 'englobant' (elle en contient un, ou c'est le document), null
+function atteint(cible) {
+  if (cible.genre === 'global') return 'englobant';
+  if (cible.genre === 'inconnu') return null;
+  let meilleur = null;
+  const jetons = cible.genre === 'selecteur' ? {
+    ids: [...cible.valeur.matchAll(/#([\w-]+)/g)].map(m => m[1]),
+    classes: [...cible.valeur.matchAll(/\.([\w-]+)/g)].map(m => m[1]),
+    noms: [...cible.valeur.matchAll(/\[name\s*[~|^$*]?=\s*['"]?([^\]'"]+)/g)].map(m => m[1]),
+    types: [...cible.valeur.matchAll(/\[type\s*=\s*['"]?([\w-]+)/g)].map(m => m[1].toLowerCase()),
+    balises: [...cible.valeur.replace(/\[[^\]]*\]|:[\w-]+(?:\([^)]*\))?/g, ' ').matchAll(/(?:^|[\s,>+~])([a-z][a-z0-9-]*|\*)/gi)].map(m => m[1].toLowerCase()),
+  } : { ids: [cible.valeur], classes: [], noms: [], types: [], balises: [] };
+  for (const el of temporels) {
+    const chaine = [];
+    for (let p = el; p && p.tag !== '#root'; p = p.parent) chaine.push(p);
+    const rang = [];   // 0 = le champ lui-même, > 0 = un ancêtre
+    chaine.forEach((n, k) => {
+      if (jetons.ids.includes(at(n, 'id'))) rang.push(k);
+      if (at(n, 'class').split(/\s+/).some(c => c && jetons.classes.includes(c))) rang.push(k);
+      if (k === 0 && jetons.noms.includes(at(n, 'name'))) rang.push(k);
+      if (jetons.balises.includes('*') || jetons.balises.includes(n.tag)) {
+        // une balise `input` qui précise un type ne vise que ce type
+        if (k === 0 && n.tag === 'input' && jetons.types.length && !jetons.types.includes(typeDe(n))) return;
+        rang.push(k);
+      }
+    });
+    if (rang.length) { if (rang.includes(0)) return 'direct'; meilleur = 'englobant'; }
+  }
+  return meilleur;
+}
+
+if (temporels.length) {
+  const nomsTemporels = temporels.flatMap(el => [at(el, 'id'), at(el, 'name')]).filter(Boolean);
+  for (const m of JS.matchAll(/addEventListener\(\s*['"]keydown['"]/g)) {
+    const ouvrante = JS.indexOf('(', m.index);
+    const fermante = finAppel(JS, ouvrante);
+    const appel = JS.slice(ouvrante, fermante < 0 ? ouvrante + 300 : fermante + 1);
+    if (!/preventDefault\s*\(/.test(appel)) continue;
+    const point = JS.lastIndexOf('.', m.index);
+    const expr = expressionAvant(JS, point).replace(/\?$/, '');
+    const cible = viser(expr);
+    const portee = atteint(cible);
+    if (cible.genre === 'inconnu') {
+      add('avertissement', 'SA6',
+        `un écouteur keydown (sur « ${expr || '?'} ») appelle preventDefault() mais sa cible ne se détermine pas sur le fichier : vérifier à la main qu'il ne vise pas un champ temporel (SA6 n'accuse pas sans relier l'écouteur au champ)`,
+        'JS inline');
+      continue;
+    }
+    if (!portee) continue;   // l'écouteur vise un autre composant : un preventDefault qui n'est pas celui d'un champ jugé
+    const filtre = /\.target\b/.test(appel) && /(?:matches|closest|contains|tagName|nodeName|\.id\b|\.type\b|\.name\b|classList)/.test(appel);
+    const nommeTemporel = TYPES_TEMPORELS.test(appel) || nomsTemporels.some(n => new RegExp(`['"#\\[=]\\s*${echapper(n)}\\b`).test(appel));
+    if (portee === 'englobant' && filtre && !nommeTemporel) continue;   // filtré sur la cible de l'événement, et pas sur un champ temporel
+    add('bloquant', 'SA6',
+      `un écouteur keydown sur « ${expr} »${cible.valeur !== expr ? ` (${cible.valeur})` : ''} appelle preventDefault() alors que le document porte des champs temporels qu'il atteint : la frappe au clavier est confisquée (Tab n'ouvre rien, Échap ferme et le champ reste éditable)`,
+      'JS inline');
+  }
 }
 
 // ── Verdict ────────────────────────────────────────────────────────────────

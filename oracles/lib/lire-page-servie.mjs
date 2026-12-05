@@ -11,6 +11,13 @@
 // l'option, une cible sur un autre hôte est REFUSÉE (erreur de code CERTIFICAT_LOCAL_HOTE_NON_LOCAL), et une
 // redirection qui mène hors de la boucle locale l'est aussi. Sans l'option, c'est `fetch`, strictement comme avant.
 
+// TF-3070 (RT-137 du 05/12/2026) — LA SESSION DU LANCEUR. Sur un écran réservé à une personne connectée, l'oracle faits-commerciaux lisait
+// l'adresse servie sans la session passée au lanceur par --etat-connexion : il recevait la page publique (ou un refus) et rendait SKIP, alors que
+// tous les rendus et l'accessibilité de l'écran étaient PASS. `etatConnexion` est le chemin d'un état Playwright (storageState) ; ses COOKIES qui
+// valent pour l'adresse lue partent dans l'en-tête `Cookie`. Ce que cette lecture ne porte pas : le stockage local (localStorage) d'un état, qu'une
+// requête HTTP ne sait pas envoyer ; une application dont la session n'est pas un cookie reste lue en page publique, et l'oracle le dit.
+
+import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 
@@ -24,18 +31,54 @@ export function estHoteLocal(url) {
 
 const refus = (message, code) => Object.assign(new Error(message), { cause: { code } });
 
-function lireLocal(url, restant, delai) {
+/**
+ * Lit un état de connexion Playwright (storageState). Un fichier absent, illisible ou sans liste de cookies est un REFUS motivé (code
+ * ETAT_CONNEXION_ILLISIBLE) : une session demandée et non lue ne se remplace jamais par une page publique.
+ * @returns {{cookies: object[], origines: number}}
+ */
+export function lireEtatConnexion(chemin) {
+  let brut;
+  try { brut = fs.readFileSync(chemin, 'utf8'); } catch (e) { throw refus(`état de connexion illisible : ${chemin} (${e.code || e.message})`, 'ETAT_CONNEXION_ILLISIBLE'); }
+  let json;
+  try { json = JSON.parse(brut.trim()); } catch { throw refus(`état de connexion illisible : ${chemin} (JSON invalide)`, 'ETAT_CONNEXION_ILLISIBLE'); }
+  if (!json || !Array.isArray(json.cookies)) throw refus(`état de connexion illisible : ${chemin} (pas de liste « cookies » : un état Playwright, storageState, est attendu)`, 'ETAT_CONNEXION_ILLISIBLE');
+  return { cookies: json.cookies, origines: Array.isArray(json.origins) ? json.origins.length : 0 };
+}
+
+/** Les cookies d'un état qui valent pour cette adresse : domaine, chemin, cookie sécurisé (https ou boucle locale), expiration. */
+export function cookiesPour(url, etat, maintenantS = Date.now() / 1000) {
+  let u;
+  try { u = new URL(url); } catch { return []; }
+  const hote = u.hostname.toLowerCase();
+  const securise = u.protocol === 'https:' || HOTES_LOCAUX.has(hote) || HOTES_LOCAUX.has(`[${hote}]`);
+  return etat.cookies.filter(c => {
+    const domaine = String(c.domain || '').toLowerCase();
+    const domaineOk = domaine.startsWith('.') ? hote === domaine.slice(1) || hote.endsWith(domaine) : hote === domaine;
+    const chemin = String(c.path || '/');
+    const cheminOk = u.pathname === chemin || u.pathname.startsWith(chemin.endsWith('/') ? chemin : `${chemin}/`);
+    const expire = c.expires === undefined || c.expires === null || c.expires === -1 || Number(c.expires) > maintenantS;
+    return c.name && domaineOk && cheminOk && expire && (!c.secure || securise);
+  });
+}
+
+/** L'en-tête `Cookie` d'une adresse, vide quand aucun cookie de l'état ne vaut pour elle. */
+export function enteteCookie(url, etat) {
+  return cookiesPour(url, etat).map(c => `${c.name}=${c.value}`).join('; ');
+}
+
+function lireLocal(url, restant, delai, etat) {
   return new Promise((ok, ko) => {
     if (!estHoteLocal(url)) return ko(refus(`hôte non local : ${url}`, 'CERTIFICAT_LOCAL_HOTE_NON_LOCAL'));
     const module = /^https:/i.test(url) ? https : http;
-    const requete = module.get(url, { rejectUnauthorized: false, timeout: delai }, reponse => {
+    const cookie = etat ? enteteCookie(url, etat) : '';
+    const requete = module.get(url, { rejectUnauthorized: false, timeout: delai, ...(cookie ? { headers: { Cookie: cookie } } : {}) }, reponse => {
       const statut = reponse.statusCode || 0;
       if (statut >= 300 && statut < 400 && reponse.headers.location) {
         reponse.resume();
         if (restant <= 0) return ko(refus('trop de redirections', 'TOO_MANY_REDIRECTS'));
         let suite;
         try { suite = new URL(reponse.headers.location, url).href; } catch { return ko(refus('redirection illisible', 'REDIRECTION_ILLISIBLE')); }
-        return lireLocal(suite, restant - 1, delai).then(ok, ko);
+        return lireLocal(suite, restant - 1, delai, etat).then(ok, ko);
       }
       const morceaux = [];
       reponse.on('data', m => morceaux.push(m));
@@ -53,8 +96,12 @@ function lireLocal(url, restant, delai) {
 /**
  * Lit une page servie. Rend un objet de la forme de `fetch` : { ok, status, text() }. Les erreurs portent `cause.code`.
  * `certificatLocal` : accepte un certificat auto-signé pour la boucle locale seulement (voir l'en-tête).
+ * `etatConnexion` (TF-3070) : chemin d'un état Playwright ; ses cookies qui valent pour l'adresse sont envoyés. Un état illisible lève un refus
+ * (ETAT_CONNEXION_ILLISIBLE), jamais une lecture sans session.
  */
-export async function lirePageServie(url, { certificatLocal = false, delai = 15000 } = {}) {
-  if (certificatLocal && /^https:/i.test(url)) return lireLocal(url, 5, delai);
-  return fetch(url, { signal: AbortSignal.timeout(delai), redirect: 'follow' });
+export async function lirePageServie(url, { certificatLocal = false, delai = 15000, etatConnexion = null } = {}) {
+  const etat = etatConnexion ? lireEtatConnexion(etatConnexion) : null;
+  if (certificatLocal && /^https:/i.test(url)) return lireLocal(url, 5, delai, etat);
+  const cookie = etat ? enteteCookie(url, etat) : '';
+  return fetch(url, { signal: AbortSignal.timeout(delai), redirect: 'follow', ...(cookie ? { headers: { Cookie: cookie } } : {}) });
 }

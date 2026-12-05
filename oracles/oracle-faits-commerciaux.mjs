@@ -58,7 +58,10 @@ const certificatLocal = args.includes('--accepter-certificat-local');
 const STATUT = lireStatutAttendu(args);
 const iMotifs = args.indexOf('--motifs');
 const motifsArg = iMotifs >= 0 ? args[iMotifs + 1] : null;
-const page = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--motifs' && args[i - 1] !== '--statut-attendu');
+// TF-3070 : l'état de connexion du lanceur (storageState Playwright) ; ses cookies partent avec la lecture de la page servie.
+const iEtat = args.indexOf('--etat-connexion');
+const etatConnexion = iEtat >= 0 ? args[iEtat + 1] : null;
+const page = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--motifs' && args[i - 1] !== '--statut-attendu' && args[i - 1] !== '--etat-connexion');
 
 const NON_JUGE = [
   'la VÉRACITÉ des faits : l\'oracle ne sait pas si la note, le prix de référence, le stock, le nombre de clients ou l\'allégation est vrai ; une forme trouvée est un fait à faire confirmer par le produit, jamais un défaut',
@@ -111,11 +114,12 @@ if (STATUT.erreur) sauter(STATUT.erreur);
 let html;
 if (/^https?:\/\//i.test(page)) {
   try {
-    const rep = await lirePageServie(page, { certificatLocal });
-    if (STATUT.code === null ? !rep.ok : rep.status !== STATUT.code) sauter(`page non servie : ${page} répond ${rep.status}${STATUT.code === null ? '' : ` au lieu du ${STATUT.code} annoncé (--statut-attendu)`}`);
+    const rep = await lirePageServie(page, { certificatLocal, etatConnexion });
+    if (STATUT.code === null ? !rep.ok : rep.status !== STATUT.code) sauter(`page non servie : ${page} répond ${rep.status}${STATUT.code === null ? '' : ` au lieu du ${STATUT.code} annoncé (--statut-attendu)`}${etatConnexion ? ` malgré la session de ${etatConnexion}` : ''}`);
     html = await rep.text();
+    if (etatConnexion) NON_JUGE.push(`session relayée (TF-3070) : les cookies de ${etatConnexion} qui valent pour ${page} sont envoyés avec la lecture ; le stockage local (localStorage) d'un état n'est pas relayé, une application dont la session n'est pas un cookie est lue en page publique`);
   } catch (e) {
-    sauter(`page injoignable : ${page} (${String(e.cause?.code || e.message).slice(0, 80)})`);
+    sauter(`page injoignable : ${page} (${String(e.cause?.code === 'ETAT_CONNEXION_ILLISIBLE' ? e.message : (e.cause?.code || e.message)).slice(0, 200)})`);
   }
 } else {
   if (!fs.existsSync(page)) sauter(`page introuvable : ${page}`);

@@ -54,7 +54,10 @@ const certificatLocal = args.includes('--accepter-certificat-local');
 const STATUT = lireStatutAttendu(args);
 const iDecl = args.indexOf('--declaration');
 const declarationArg = iDecl >= 0 ? args[iDecl + 1] : null;
-const page = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--declaration' && args[i - 1] !== '--statut-attendu');
+// TF-3070 : l'état de connexion du lanceur (storageState Playwright) ; ses cookies partent avec la lecture de la page servie.
+const iEtat = args.indexOf('--etat-connexion');
+const etatConnexion = iEtat >= 0 ? args[iEtat + 1] : null;
+const page = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--declaration' && args[i - 1] !== '--statut-attendu' && args[i - 1] !== '--etat-connexion');
 const DELAI_COMMANDE_MS = 30000;
 
 const NON_JUGE = [
@@ -112,11 +115,12 @@ if (!valeurs.length) sauter('la déclaration ne liste aucune valeur dérivée', 
 let html;
 if (/^https?:\/\//i.test(page)) {
   try {
-    const rep = await lirePageServie(page, { certificatLocal });
-    if (STATUT.code === null ? !rep.ok : rep.status !== STATUT.code) sauter(`page non servie : ${page} répond ${rep.status}${STATUT.code === null ? '' : ` au lieu du ${STATUT.code} annoncé (--statut-attendu)`}`, { declaration: cheminDecl });
+    const rep = await lirePageServie(page, { certificatLocal, etatConnexion });
+    if (STATUT.code === null ? !rep.ok : rep.status !== STATUT.code) sauter(`page non servie : ${page} répond ${rep.status}${STATUT.code === null ? '' : ` au lieu du ${STATUT.code} annoncé (--statut-attendu)`}${etatConnexion ? ` malgré la session de ${etatConnexion}` : ''}`, { declaration: cheminDecl });
     html = await rep.text();
+    if (etatConnexion) NON_JUGE.push(`session relayée (TF-3070) : les cookies de ${etatConnexion} qui valent pour ${page} sont envoyés avec la lecture ; le stockage local (localStorage) d'un état n'est pas relayé, une application dont la session n'est pas un cookie est lue en page publique`);
   } catch (e) {
-    sauter(`page injoignable : ${page} (${String(e.cause?.code || e.message).slice(0, 80)})`, { declaration: cheminDecl });
+    sauter(`page injoignable : ${page} (${String(e.cause?.code === 'ETAT_CONNEXION_ILLISIBLE' ? e.message : (e.cause?.code || e.message)).slice(0, 200)})`, { declaration: cheminDecl });
   }
 } else {
   if (!fs.existsSync(page)) sauter(`page introuvable : ${page}`, { declaration: cheminDecl });
