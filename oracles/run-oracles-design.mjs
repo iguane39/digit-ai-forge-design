@@ -16,7 +16,7 @@
 //
 // Contrat : JSON sur stdout, exit 0 = PASS, 1 = FAIL, 2 = indéterminé.
 // Usage :
-//   node run-oracles-design.mjs <fichier.html> [--mobile] [--tokens t.css] [--json-only] [--rendu]
+//   node run-oracles-design.mjs <fichier.html> [--mobile] [--tokens t.css] [--json-only] [--rendu] [--largeur-unique <px>]
 //   node run-oracles-design.mjs <deck.pptx|livret.pdf> [--seuil-mm 10] [--pages-libres 1,4]   (TF-2386 : oracle-document-imprime seul)
 //   node run-oracles-design.mjs <page.html|url> --fidele-a <maquette.html[#ecran]> [--admettre-ecart "<genre>=<motif>"] [--largeurs-fidelite 1440,390]   (TF-2890)
 //   node run-oracles-design.mjs --corpus <dossier-corpus>
@@ -115,6 +115,18 @@
 // (FORGE_DESIGN_DELAI_S) rendent SKIP motivé, et un enfant dont le verdict est écrit en entier mais qui ne rend pas la main sous 10 s
 // (FORGE_DESIGN_GRACE_S) est arrêté AVEC ses navigateurs, son verdict lu tel qu'écrit et l'arrêt dit au non_juge. Jamais un PASS par défaut.
 //
+// TF-3064, TF-3068 — la tenue sous charge. Un enfant qui démarre un navigateur (render_page.py, oracle-a11y.py, les juges de l'instance) attend sa
+// place dans une FILE (lib/file-lanceurs.mjs : 2 places, FORGE_DESIGN_LANCEURS ; 0 = sans file) AVANT de démarrer, hors de son délai : plusieurs
+// lanceurs simultanés se sérialisent au lieu de se couper. Un PLANTAGE (l'enfant s'arrête sans verdict complet) se distingue d'un DÉPASSEMENT DE
+// DÉLAI : il se rejoue (FORGE_DESIGN_REJEUX, 1 par défaut) avant tout SKIP, et render_page.py qui plante encore sur la copie de rendu est rejoué sur la
+// page servie (l'instance, sinon le fichier d'origine) ; le non_juge dit ce qui s'est passé. `--largeur-unique <px>` rend la page à UNE largeur au lieu
+// de la grille entière, pour un écran dont la structure n'a pas changé : le verdict porte `grille_rendu.reduite` et le non_juge nomme les largeurs
+// non rendues.
+//
+// TF-3070 — `--etat-connexion` atteint tous les oracles de la version servie : les juges du navigateur par l'état Playwright, faits-commerciaux et
+// valeur-affichee par les cookies de l'état (lib/lire-page-servie.mjs) ; composition, charte et maquette, lues par adresse sans cet état, se déclarent
+// HORS SESSION au non_juge.
+//
 // --valeurs-derivees <valeurs-derivees.json> (TF-2043) : enrôle oracle-valeur-affichee (VA1–VA4), qui compare
 // chaque valeur dérivée affichée (version, environnement, date) à la commande qui la donne. Opt-in par la
 // DÉCLARATION du produit : le fichier passé, sinon `valeurs-derivees.json` voisin de la page (dossier puis
@@ -146,10 +158,11 @@ import { lireStatutAttendu } from './lib/statut-attendu.mjs';
 import { capturesManquantes } from './lib/captures.mjs';
 import { elementsRepliables } from './lib/etats-ouverts.mjs';
 import { releverSite, departAcceptable } from './lib/site-servi.mjs';
-import { lancerBorne, direArret, delaiBorne } from './lib/lancer-borne.mjs';
+import { lancerBorne, direArret, delaiBorne, graceBorne } from './lib/lancer-borne.mjs';
 import { parse as parseHtml } from './lib/html.mjs';
 import { feuillesLiees } from './lib/feuilles-liees.mjs';
 import { versionDesOracles, comparerVerdicts } from './lib/version-oracles.mjs';
+import { prendrePlace, direFile, ORACLES_NAVIGATEUR } from './lib/file-lanceurs.mjs';
 
 const args = process.argv.slice(2);
 // TF-2901 : les options à valeur du mode --site et de la comparaison à la composition ; leur valeur n'est pas la cible.
@@ -163,9 +176,16 @@ const etatsVisibilite = args.includes('--etats-visibilite');
 // une donnée volatile est une donnée, pas du code). Source, date et raison de chaque
 // largeur : corpus\grille-viewports.json, entrée GL45 de corpus\guidelines.csv.
 const GRILLE = lireGrille();
-const LARGEURS_RENDU = GRILLE.rendus;
-const LARGEUR_CONCEPTION = GRILLE.largeurConception;
 const opt = n => { const i = args.indexOf(n); return i === -1 ? null : args[i + 1]; };
+// TF-3064 — `--largeur-unique <px>` : un écran dont la structure n'a pas changé depuis son dernier rendu complet se rend à UNE largeur au lieu de la
+// grille entière (5 largeurs × 2 thèmes, la première cause de durée sous charge). Option déclarée, jamais un défaut : le verdict dit la grille
+// réduite (`grille_rendu.reduite`), les largeurs non rendues, et le non_juge l'écrit. Une valeur qui n'est pas un entier de 200 à 4000 est refusée.
+const LARGEUR_UNIQUE_BRUTE = opt('--largeur-unique');
+const LARGEUR_UNIQUE = LARGEUR_UNIQUE_BRUTE !== null && /^\d{3,4}$/.test(LARGEUR_UNIQUE_BRUTE) && Number(LARGEUR_UNIQUE_BRUTE) >= 200 && Number(LARGEUR_UNIQUE_BRUTE) <= 4000
+  ? Number(LARGEUR_UNIQUE_BRUTE) : null;
+const LARGEURS_RENDU = LARGEUR_UNIQUE === null ? GRILLE.rendus : String(LARGEUR_UNIQUE);
+const LARGEURS_NON_RENDUES = LARGEUR_UNIQUE === null ? [] : String(GRILLE.rendus).split(',').map(Number).filter(w => w !== LARGEUR_UNIQUE);
+const LARGEUR_CONCEPTION = GRILLE.largeurConception;
 const cible = args.find(a => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--racine'
   && args[args.indexOf(a) - 1] !== '--tokens' && args[args.indexOf(a) - 1] !== '--corpus'
   && args[args.indexOf(a) - 1] !== '--oracle' && args[args.indexOf(a) - 1] !== '--instance'
@@ -173,6 +193,7 @@ const cible = args.find(a => !a.startsWith('--') && args[args.indexOf(a) - 1] !=
   && args[args.indexOf(a) - 1] !== '--type-page' && args[args.indexOf(a) - 1] !== '--origine'
   && args[args.indexOf(a) - 1] !== '--seuil-mm' && args[args.indexOf(a) - 1] !== '--pages-libres' && args[args.indexOf(a) - 1] !== '--statut-attendu'
   && args[args.indexOf(a) - 1] !== '--minimum' && args[args.indexOf(a) - 1] !== '--visibilite-selecteur' && args[args.indexOf(a) - 1] !== '--comparer-a'
+  && args[args.indexOf(a) - 1] !== '--largeur-unique'
   && !OPTIONS_SITE_ET_COMPOSITION.includes(args[args.indexOf(a) - 1]));
 // TF-1687 — les instances alimentées, une par --instance (URL ou page rendue au volume réel).
 const instances = args.filter((a, i) => args[i - 1] === '--instance');
@@ -253,6 +274,8 @@ function sortir(verdict, resultats, nonJuge, code) {
     grille_rendu: {
       largeur_conception: LARGEUR_CONCEPTION, largeurs: LARGEURS_RENDU.split(',').map(Number),
       source: 'corpus/grille-viewports.json', date: GRILLE.date,
+      // TF-3064 : la grille réduite à une largeur (--largeur-unique) se dit, avec les largeurs que ce verdict n'a PAS rendues.
+      ...(LARGEUR_UNIQUE === null ? {} : { reduite: true, non_rendues: LARGEURS_NON_RENDUES }),
     },
     verdict, oracles: resultats, non_juge: nonJuge,
     ...(autonomieDite ? { page_rendue_autonome: autonomieDite } : {}),
@@ -282,6 +305,45 @@ if (!fs.existsSync(ORACLES)) {
   sortir('SKIP', [], [`racine de forge non résolue : ${ORACLES} introuvable. Poser FORGE_DESIGN_ROOT dans .env ou passer --racine`], 2);
 }
 
+// ── TF-3064, TF-3068 · la tenue du lanceur sous charge ──────────────────────────────────────────────────────────────────
+// Le 05/12/2026, pendant que 3 autres lots tournaient : 6,5 à 10 minutes par écran, render_page en SKIP au-delà de 2 lanceurs simultanés, et un
+// état d'écran non jugé parce que render_page avait PLANTÉ sur la copie de rendu alors que la page servie rendait PASS. Trois gestes.
+//   1. Un enfant qui démarre un navigateur passe par la FILE (lib/file-lanceurs.mjs) : il attend une place AVANT de démarrer, hors de son délai, au
+//      lieu de ramer contre les autres et d'être coupé. Places : FORGE_DESIGN_LANCEURS (2 par défaut, 0 = pas de file).
+//   2. Un PLANTAGE (l'enfant s'arrête sans verdict complet, sans dépassement de délai) n'est pas un dépassement de délai : il se REJOUE
+//      (FORGE_DESIGN_REJEUX, 1 par défaut) avant tout SKIP, et le SKIP dit lequel des deux est arrivé. Un dépassement de délai ne se rejoue pas : il a
+//      déjà coûté un délai entier.
+//   3. render_page.py qui plante encore sur la copie de rendu est rejoué sur la PAGE SERVIE (l'instance, sinon le fichier d'origine) avant le SKIP ;
+//      le verdict ainsi obtenu est celui de la page servie, et le non_juge le dit.
+const REJEUX = (() => { const t = String(process.env.FORGE_DESIGN_REJEUX ?? '').trim(); const n = Number(t); return t !== '' && Number.isInteger(n) && n >= 0 ? n : 1; })();
+const jsonComplet = texte => { const t = String(texte || '').trim(); if (!t || !/[}\]]$/.test(t)) return false; try { JSON.parse(t); return true; } catch { return false; } };
+/** Un enfant qui s'est arrêté sans verdict complet et sans dépassement de délai : un plantage, pas un délai. */
+const plante = r => !r.error && r.arret !== 'delai' && !jsonComplet(r.stdout);
+const resumeErreur = r => String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean).slice(-1)[0]?.slice(0, 200) || 'aucune erreur écrite';
+
+/**
+ * Lance un enfant borné, éventuellement par la file des navigateurs, et le rejoue s'il plante.
+ * @returns le résultat de `lancerBorne` du dernier essai, plus `file` (la prise de place), `essais` et `plantages`.
+ */
+function lancerSousCharge(commande, argv, { navigateur = true } = {}) {
+  // l'âge au-delà duquel une place est reprise couvre le pire cas de CETTE prise : tous les essais, chacun jusqu'à son délai et sa grâce
+  const prise = navigateur ? prendrePlace({ ageMaxS: Math.max(900, (delaiBorne() + graceBorne() + 30) * (REJEUX + 1) + 60) }) : null;
+  try {
+    let r = lancerBorne(commande, argv);
+    let essais = 1, plantages = plante(r) ? 1 : 0;
+    while (plante(r) && essais <= REJEUX) { r = lancerBorne(commande, argv); essais++; if (plante(r)) plantages++; }
+    return { ...r, file: prise, essais, plantages };
+  } finally { if (prise) prise.relacher(); }
+}
+/** Les lignes du non_juge qui disent ce que la file et le rejeu ont fait pour un enfant : rien à dire, rien d'écrit. */
+function direCharge(r, nom) {
+  const lignes = [];
+  const f = r.file ? direFile(r.file) : null;
+  if (f) lignes.push(`${nom} : ${f}`);
+  if (r.plantages && !plante(r)) lignes.push(`${nom} : a planté ${r.plantages} fois sur ${r.essais} essai(s), puis rendu son verdict au rejeu (poste chargé ?) — le verdict est celui du dernier essai (TF-3068)`);
+  return lignes;
+}
+
 function lancer(oracle, argv) {
   const script = path.join(ORACLES, oracle);
   if (!fs.existsSync(script)) {
@@ -289,9 +351,10 @@ function lancer(oracle, argv) {
   }
   // TF-2957 : chaque oracle est BORNÉ (lib/lancer-borne.mjs). Sans verdict complet dans le délai, il rend SKIP avec son motif ; avec un
   // verdict complet mais un processus qui ne rend pas la main, le verdict est lu tel qu'il est écrit et l'arrêt est dit au non_juge.
-  const r = lancerBorne(process.execPath, [script, ...argv, '--json-only']);
+  // TF-3064, TF-3068 : un oracle qui démarre un navigateur attend sa place dans la file, et un plantage se rejoue avant le SKIP.
+  const r = lancerSousCharge(process.execPath, [script, ...argv, '--json-only'], { navigateur: ORACLES_NAVIGATEUR.has(oracle) });
   if (r.error) return { oracle, verdict: 'SKIP', raison: 'exécution impossible : ' + r.error.message, findings: [], non_juge: [] };
-  if (r.arret === 'delai') return { oracle, verdict: 'SKIP', raison: direArret(r, oracle), findings: [], non_juge: [] };
+  if (r.arret === 'delai') return { oracle, verdict: 'SKIP', raison: `dépassement de délai — ${direArret(r, oracle)}`, findings: [], non_juge: direCharge(r, oracle) };
   try {
     const j = JSON.parse(r.stdout.trim());
     const durs = (j.findings || []).filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
@@ -301,10 +364,10 @@ function lancer(oracle, argv) {
       avertissements: (j.findings || []).filter(f => f.sev === 'avertissement').length,
       // TF-2050 : un constat « à faire confirmer » est compté à part pour que le rapport le nomme.
       a_confirmer: (j.findings || []).filter(f => f.a_confirmer).length,
-      findings: j.findings || [], non_juge: [...(j.non_juge || []), ...(r.arret ? [direArret(r, oracle)] : [])],
+      findings: j.findings || [], non_juge: [...(j.non_juge || []), ...(r.arret ? [direArret(r, oracle)] : []), ...direCharge(r, oracle)],
     };
   } catch {
-    return { oracle, verdict: 'SKIP', raison: 'sortie illisible (exit ' + r.status + ')', findings: [], non_juge: [] };
+    return { oracle, verdict: 'SKIP', raison: `plantage — sortie illisible (exit ${r.status}) après ${r.essais} essai(s) : ${resumeErreur(r)}`, findings: [], non_juge: direCharge(r, oracle) };
   }
 }
 
@@ -364,23 +427,39 @@ const REPLI_INFO = { unmeasured: '—' };
 // famille elle-même sert de règle, jamais un code inventé.
 const codeDe = libelle => (/^([A-Z]+\d+)\b/.exec(libelle || '') || [, null])[1];
 
-function lancerRenderPage(tmpHtml, etiquette, outillage, extra = []) {
+function lancerRenderPage(tmpHtml, etiquette, outillage, extra = [], { servie = null } = {}) {
   // TF-2957 : borné. Pas de verdict complet dans le délai : SKIP motivé, navigateurs arrêtés ; verdict complet mais processus qui ne
   // rend pas la main (navigateur qui ne se ferme pas sur un poste chargé) : le verdict est lu tel qu'écrit, l'arrêt est dit au non_juge.
-  const r = lancerBorne(outillage.python,
-    [outillage.renderPage, tmpHtml, '--widths', LARGEURS_RENDU, '--output', 'json', ...extra]);
+  // TF-3064, TF-3068 : par la file des navigateurs ; un plantage est rejoué sur la copie, puis sur la PAGE SERVIE (`servie` : { page, extra }),
+  // avant tout SKIP ; un dépassement de délai et un plantage sont deux motifs, dits comme tels.
+  const argvDe = (page, plus) => [outillage.renderPage, page, '--widths', LARGEURS_RENDU, '--output', 'json', ...plus];
+  let r = lancerSousCharge(outillage.python, argvDe(tmpHtml, extra));
+  let surLaPageServie = null;
+  if (plante(r) && servie) {
+    const copie = r;
+    r = lancerSousCharge(outillage.python, argvDe(servie.page, [...extra, ...(servie.extra || [])]));
+    surLaPageServie = { page: servie.page, copie };
+  }
+  const dites = [...direCharge(r, 'render_page.py')];
+  if (surLaPageServie) {
+    const c = surLaPageServie.copie;
+    dites.push(plante(r)
+      ? `render_page.py a planté sur la copie de rendu (exit ${c.status}, ${c.essais} essai(s) : ${resumeErreur(c)}) puis sur la page servie ${surLaPageServie.page} : aucun verdict (TF-3068)`
+      : `render_page.py a planté sur la copie de rendu (exit ${c.status}, ${c.essais} essai(s) : ${resumeErreur(c)}) : le verdict ci-dessous est celui de la PAGE SERVIE ${surLaPageServie.page}, `
+        + 'rendue sans les neutralisations de la copie (visite guidée masquée, thème forcé par la copie) ; il reste celui d\'un rendu complet (TF-3068)');
+  }
   if (r.error) {
     return { oracle: `render_page(${etiquette})`, verdict: 'SKIP',
-      raison: 'exécution impossible : ' + r.error.message, findings: [], non_juge: [] };
+      raison: 'exécution impossible : ' + r.error.message, findings: [], non_juge: dites };
   }
   if (r.arret === 'delai') {
-    return { oracle: `render_page(${etiquette})`, verdict: 'SKIP', raison: direArret(r, 'render_page.py'), findings: [], non_juge: [] };
+    return { oracle: `render_page(${etiquette})`, verdict: 'SKIP', raison: `dépassement de délai — ${direArret(r, 'render_page.py')}`, findings: [], non_juge: dites };
   }
   let j;
   try { j = JSON.parse(r.stdout.trim()); }
   catch {
     return { oracle: `render_page(${etiquette})`, verdict: 'SKIP',
-      raison: `sortie illisible (exit ${r.status}) : ${(r.stderr || '').slice(0, 300)}`, findings: [], non_juge: [] };
+      raison: `plantage de render_page.py (exit ${r.status}, ${r.essais} essai(s)${surLaPageServie ? ', rejoué sur la page servie' : ''}) : ${(r.stderr || '').slice(0, 300)}`, findings: [], non_juge: dites };
   }
 
   const reg = familles(outillage);
@@ -422,6 +501,7 @@ function lancerRenderPage(tmpHtml, etiquette, outillage, extra = []) {
   }
   const nonJugeRendu = ['V5 croisements de flèches et V6 images déformées — inspection visuelle des PNG produits, non jugés ici'];
   if (r.arret) nonJugeRendu.push(direArret(r, 'render_page.py'));
+  nonJugeRendu.push(...dites);
   // TF-1775 — un thème demandé que la page a réécrit n'a pas été mesuré : le dire au rapport agrégé.
   for (const l of j.non_juge || []) if (/THEME DEMANDE NON RENDU/.test(l)) nonJugeRendu.push(l);
   // TF-2918 — --etats-ouverts qui n'a rien ouvert à une largeur : render_page le déclare NON JOUÉ, et le rapport le reprend (une fois par motif).
@@ -447,24 +527,24 @@ function lancerRenderPage(tmpHtml, etiquette, outillage, extra = []) {
 }
 
 function lancerOracleA11y(cible, outillage) {
-  const r = lancerBorne(outillage.python, [outillage.oracleA11y, cible]);   // TF-2957 : borné, comme render_page.py
+  const r = lancerSousCharge(outillage.python, [outillage.oracleA11y, cible]);   // TF-2957 : borné, comme render_page.py ; TF-3064 : par la file, rejoué s'il plante
   if (r.error) {
     return { oracle: 'oracle-a11y', verdict: 'SKIP',
       raison: 'exécution impossible : ' + r.error.message, findings: [], non_juge: [] };
   }
-  if (r.arret === 'delai') return { oracle: 'oracle-a11y', verdict: 'SKIP', raison: direArret(r, 'oracle-a11y.py'), findings: [], non_juge: [] };
+  if (r.arret === 'delai') return { oracle: 'oracle-a11y', verdict: 'SKIP', raison: `dépassement de délai — ${direArret(r, 'oracle-a11y.py')}`, findings: [], non_juge: direCharge(r, 'oracle-a11y.py') };
   let j;
   try { j = JSON.parse(r.stdout.trim()); }
   catch {
     return { oracle: 'oracle-a11y', verdict: 'SKIP',
-      raison: `sortie illisible (exit ${r.status}) : ${(r.stderr || '').slice(0, 300)}`, findings: [], non_juge: [] };
+      raison: `plantage de oracle-a11y.py (exit ${r.status}, ${r.essais} essai(s)) : ${(r.stderr || '').slice(0, 300)}`, findings: [], non_juge: direCharge(r, 'oracle-a11y.py') };
   }
   const findings = (j.findings || []).map(f => ({ sev: f.sev === 'warn' ? 'avertissement' : f.sev, regle: '—', msg: f.msg }));
   return {
     oracle: 'oracle-a11y', verdict: j.verdict, exit: r.status,
     ecarts_durs: findings.filter(f => f.sev === 'bloquant').length,
     avertissements: findings.filter(f => f.sev === 'avertissement').length,
-    findings, non_juge: [...(j.non_juge || []), ...(r.arret ? [direArret(r, 'oracle-a11y.py')] : [])],
+    findings, non_juge: [...(j.non_juge || []), ...(r.arret ? [direArret(r, 'oracle-a11y.py')] : []), ...direCharge(r, 'oracle-a11y.py')],
   };
 }
 
@@ -499,13 +579,16 @@ function lancerRendu(cible, { sansPage = false } = {}) {
     const tmpSombre = path.join(os.tmpdir(), `${base}-${etat || 'servi'}-sombre.html`);
     fs.writeFileSync(tmpClair, copie, 'utf8');
     fs.writeFileSync(tmpSombre, injecterThemeSombre(copie), 'utf8');
+    // TF-3068 : la page SERVIE sur laquelle un rendu qui plante sur la copie est rejoué avant le SKIP : l'instance fournie, sinon le fichier d'origine.
+    // Un état de visibilité forcé n'existe que dans la copie : il n'a pas de page servie.
+    const servie = etat ? null : { page: instances.length ? instances[0] : cible, extra: instances.length && etatConnexion ? ['--etat-connexion', etatConnexion] : [] };
     try {
-      out.push(lancerRenderPage(tmpClair, `clair${suffixe}`, outillage));
+      out.push(lancerRenderPage(tmpClair, `clair${suffixe}`, outillage, [], { servie }));
       // TF-1775 : le schéma du navigateur suit le thème demandé, et render_page dit si la page l'a réécrit.
-      out.push(lancerRenderPage(tmpSombre, `sombre${suffixe}`, outillage, ['--theme', 'sombre']));
+      out.push(lancerRenderPage(tmpSombre, `sombre${suffixe}`, outillage, ['--theme', 'sombre'], { servie }));
       if (repliables.total) {
-        out.push(lancerRenderPage(tmpClair, `clair${suffixe}, états ouverts`, outillage, ['--etats-ouverts']));
-        out.push(lancerRenderPage(tmpSombre, `sombre${suffixe}, états ouverts`, outillage, ['--theme', 'sombre', '--etats-ouverts']));
+        out.push(lancerRenderPage(tmpClair, `clair${suffixe}, états ouverts`, outillage, ['--etats-ouverts'], { servie }));
+        out.push(lancerRenderPage(tmpSombre, `sombre${suffixe}, états ouverts`, outillage, ['--theme', 'sombre', '--etats-ouverts'], { servie }));
       }
     } finally {
       nettoyerRendu(tmpClair);
@@ -607,7 +690,7 @@ if (args.includes('--site')) {
   const moi = fileURLToPath(import.meta.url);
   // Les options qui valent pour chaque page : celles que le point d'entrée comprend déjà, passées telles quelles.
   const OPTIONS_SEULES = ['--rendu', '--mobile', '--maquette', '--etats-visibilite', '--fluidite', '--accepter-certificat-local'];
-  const OPTIONS_VALEUR = ['--tokens', '--type-page', '--etat-connexion', '--valeurs-derivees', '--racine', '--visibilite-selecteur', '--classes-libres', '--dispense-charte'];
+  const OPTIONS_VALEUR = ['--tokens', '--type-page', '--etat-connexion', '--valeurs-derivees', '--racine', '--visibilite-selecteur', '--classes-libres', '--dispense-charte', '--largeur-unique'];
   const OPTIONS_REPETEES = ['--composition', '--charte', '--dispenser-charte', '--admettre-entree'];
   const passe = [
     ...args.filter(a => OPTIONS_SEULES.includes(a)),
@@ -689,6 +772,9 @@ if (!cible || !fs.existsSync(cible)) {
 }
 
 if (statutAttendu.erreur) sortir('SKIP', [], [`${statutAttendu.erreur} — rien n'a été jugé`], 2);
+if (LARGEUR_UNIQUE_BRUTE !== null && LARGEUR_UNIQUE === null) {
+  sortir('SKIP', [], [`--largeur-unique « ${LARGEUR_UNIQUE_BRUTE} » refusé : un nombre entier de pixels, de 200 à 4000 (la largeur de conception est ${LARGEUR_CONCEPTION}) — rien n'a été jugé`], 2);
+}
 
 // TF-2386 — un deck PPTX ou un PDF n'a ni CSS ni DOM : lui lancer les oracles HTML lisait un binaire et rendait PASS (slop, tokens…)
 // sur du bruit. Il part à sa variante, oracle-document-imprime (DP1–DP5), et les juges HTML sont dits SANS OBJET, à voix haute.
@@ -1111,7 +1197,8 @@ if (!seul || seul === 'valeur-affichee') {
   if (declaration || seul) {
     const pages = instances.length ? instances : [cible];
     for (const p of pages) {
-      const r = lancer('oracle-valeur-affichee.mjs', [p, ...(declaration ? ['--declaration', declaration] : []), ...(certificatLocal ? ['--accepter-certificat-local'] : []), ...(instances.length ? optStatut : [])]);
+      // TF-3070 : l'instance servie se lit avec la session du lanceur (--etat-connexion), comme pour les juges du navigateur.
+      const r = lancer('oracle-valeur-affichee.mjs', [p, ...(declaration ? ['--declaration', declaration] : []), ...(certificatLocal ? ['--accepter-certificat-local'] : []), ...(instances.length ? [...optStatut, ...(etatConnexion ? ['--etat-connexion', etatConnexion] : [])] : [])]);
       if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.findings.find(f => f.regle === 'VA0') || {}).msg || 'non jugé';
       resultats.push(r);
     }
@@ -1126,7 +1213,8 @@ if (!seul || seul === 'valeur-affichee') {
 // vrais avis, les vrais prix : elle est lue aussi. Une instance illisible rend SKIP, dit à voix haute.
 if (!seul || seul === 'faits-commerciaux') {
   for (const i of instances) {
-    const r = lancer('oracle-faits-commerciaux.mjs', [i, ...(certificatLocal ? ['--accepter-certificat-local'] : []), ...optStatut]);
+    // TF-3070 : l'instance servie se lit avec la session du lanceur (--etat-connexion) : sans elle, l'oracle recevait la page publique (RT-137, 05/12/2026).
+    const r = lancer('oracle-faits-commerciaux.mjs', [i, ...(certificatLocal ? ['--accepter-certificat-local'] : []), ...optStatut, ...(etatConnexion ? ['--etat-connexion', etatConnexion] : [])]);
     if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.findings.find(f => f.regle === 'FC0') || {}).msg || 'non jugé';
     resultats.push(r);
   }
@@ -1227,10 +1315,29 @@ if (!seul || seul === 'navigation-servie') {
 
 if (rendu) resultats.push(...lancerRendu(fichierJuge, { sansPage: feuillesAbsentes }).map(citerLaCible));
 
+// ── TF-3070 · l'état de connexion atteint chaque oracle de la version servie, ou l'oracle se déclare HORS SESSION ──
+// Avec --etat-connexion : les cinq juges du navigateur (exploitabilité, erreurs de formulaire, contraste des séries, effets des contrôles, navigation),
+// faits-commerciaux et valeur-affichee (par les cookies de l'état) le reçoivent. Les trois qui lisent une SOURCE donnée par adresse (composition,
+// charte de l'application, maquette de --fidele-a) ne le reçoivent pas : une source servie derrière une connexion y serait lue en page publique ; ils
+// se déclarent hors session, à voix haute, plutôt que de laisser croire que la session les a atteints.
+const horsSession = etatConnexion ? [
+  ['composition', 'oracle-composition', args.flatMap((a, i) => (a === '--composition' ? [args[i + 1]] : []))],
+  ['charte-application', 'oracle-charte-application', args.flatMap((a, i) => (a === '--charte' ? [args[i + 1]] : []))],
+  ['fidelite-maquette', 'oracle-fidelite-maquette', opt('--fidele-a') ? [opt('--fidele-a')] : []],
+].filter(([court]) => !seul || seul === court)
+  .map(([, nom, sources]) => [nom, sources.filter(s => /^https?:\/\//i.test(String(s || '')))])
+  .filter(([, sources]) => sources.length)
+  .map(([nom, sources]) => `${nom} : HORS SESSION — la source ${sources.join(', ')} est lue SANS l'état de connexion ${etatConnexion} (--etat-connexion ne l'atteint pas cet oracle) : une source derrière une connexion y serait lue en page publique (TF-3070)`) : [];
+
 // ── Ce que cet orchestrateur ne couvre pas, et qui reste dû ────────────────
 const nonJuge = [
   ...new Set(resultats.flatMap(r => r.non_juge)),
   ...sansObjet,
+  ...horsSession,
+  ...(LARGEUR_UNIQUE !== null ? [
+    `grille de rendu RÉDUITE à ${LARGEUR_UNIQUE} px (--largeur-unique, TF-3064) : les largeurs ${LARGEURS_NON_RENDUES.join(', ')} px ne sont PAS rendues, V1–V7 ne sont jugés qu'à ${LARGEUR_UNIQUE} px ; `
+    + 'ce n\'est valable que pour un écran dont la structure n\'a pas changé depuis son dernier rendu complet, et ce n\'est pas un PASS de la grille entière',
+  ] : []),
   ...(rendu ? [] : [
     'rendu réel (V1–V7) — render_page.py de digit-ai-page-html, 5 breakpoints × 2 thèmes : NON LANCÉ par cet orchestrateur',
     'accessibilité structurelle — oracle-a11y.py de quality-oracles : NON LANCÉ par cet orchestrateur',
@@ -1274,6 +1381,7 @@ if (!jsonOnly) {
   process.stderr.write(`\n  grille de rendu (${largeurs.length} largeurs) : `
     + largeurs.map(w => (Number(w) === LARGEUR_CONCEPTION ? `${w}*` : w)).join(' / ')
     + ` px — * = largeur de conception (Full HD, E5)`
+    + (LARGEUR_UNIQUE !== null ? ` — RÉDUITE à ${LARGEUR_UNIQUE} px (--largeur-unique), les autres largeurs ne sont pas rendues` : '')
     + (rendu ? '' : ' — NON LANCÉE ici (ajouter --rendu)') + '\n');
   for (const r of resultats) {
     process.stderr.write(`  ${r.verdict.padEnd(4)} ${r.oracle}` +
