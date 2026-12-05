@@ -4396,6 +4396,108 @@ for (const cas of CAS) {
     'run-oracles-design · les juges de feuille qui ne suivent pas les liens sont dits NON MESURÉS au non_juge de l\'agrégat');
 }
 
+// TF-3075 (RT-139 de Produit-82, 05/12/2026) — oracle-bascule NE JUGE PAS UNE CAPTURE SANS SCRIPTS SUR SON CÂBLAGE, ET SE JOUE SUR LA PAGE SERVIE.
+// Une capture dont les scripts avaient été ôtés rendait B-T2 et B-T3 en bloquant, pour une bascule qui marche une fois servie. Sens vert : la
+// capture sans aucun script, jouée avec --capture, rend PASS avec B-T2 et B-T3 dites NON JUGÉES (jamais « sans écart »), et la page servie
+// dont la bascule est câblée (scripts inline, ou script externe de la même origine) rend PASS. Sens rouge, le vrai positif conservé : la même
+// capture jouée SANS l'option reste FAIL (B-T2, B-T3), une page qui porte des scripts sans écouteur reste FAIL même avec --capture, et la
+// page SERVIE sans écouteur reste FAIL en B-T2, jugée seule comme par le lanceur (--instance). Une instance illisible ou hors de la boucle
+// locale rend SKIP motivé exit 2, jamais un PASS. Les lectures de la page servie sortent à 0 : le plantage libuv de deux `fetch` suivis d'un
+// `process.exit` (exit 127) est écarté par `Connection: close`.
+{
+  console.log(String.fromCharCode(10) + 'oracle-bascule (TF-3075) — capture sans scripts non jugée, page servie jouée, vrai positif conservé');
+  const http = await import('node:http');
+  const brut = argv => new Promise(resolve => {
+    const p = spawn(process.execPath, argv, { env: process.env });
+    let out = '', err = '';
+    p.stdout.on('data', d => { out += d; });
+    p.stderr.on('data', d => { err += d; });
+    p.on('close', code => { let json = null; try { json = JSON.parse(out.trim()); } catch { /* illisible : la ligne le dira */ } resolve({ code, json, err }); });
+  });
+  const jouer = (script, ...a) => brut([path.join(ici, script), ...a, '--json-only']);
+  const durs = j => (j?.findings || []).filter(f => f.sev === 'bloquant' || f.sev === 'majeur').map(f => f.regle).sort().join(' ');
+  const avert = (j, r) => (j?.findings || []).some(f => f.sev === 'avertissement' && f.regle === r);
+  const capture = fx('bascule-capture-sans-scripts.html');
+  // la page verte, servie telle quelle, puis avec ses scripts sortis dans /app.js ; la rouge telle quelle
+  const verte = fs.readFileSync(fx('bascule-verte.html'), 'utf8');
+  const blocs = [...verte.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(b => b[1]);
+  const externe = verte.replace(/<script>[\s\S]*?<\/script>\r?\n?/g, '').replace('</body>', '<script src="/app.js"></script></body>');
+  const pages = { '/verte': verte, '/rouge': fs.readFileSync(fx('bascule-rouge.html'), 'utf8'), '/externe': externe };
+  const serveur = http.createServer((q, r) => {
+    if (pages[q.url]) { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); r.end(pages[q.url]); }
+    else if (q.url === '/etat-404') { r.writeHead(404, { 'content-type': 'text/html; charset=utf-8' }); r.end(verte); }
+    else if (q.url === '/app.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); r.end(blocs.join('\n')); }
+    else { r.writeHead(404); r.end('absent'); }
+  });
+  await new Promise(r => serveur.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${serveur.address().port}`;
+  try {
+    // ── la capture, dans les deux sens ──
+    const cV = await jouer('oracle-bascule.mjs', capture, '--capture');
+    ligne(cV.code === 0 && cV.json?.verdict === 'PASS' && durs(cV.json) === '' && avert(cV.json, 'B-T2') && avert(cV.json, 'B-T3')
+      && (cV.json?.non_juge || []).some(n => /^B-T2 non jugée : capture sans aucun script/.test(n)) && (cV.json?.non_juge || []).some(n => /^B-T3 non jugée/.test(n))
+      && !(cV.json?.findings || []).some(f => /sans écart/.test(f.msg)),
+      `capture · sens vert : sans aucun script, avec --capture, PASS exit 0, B-T2 et B-T3 dites non jugées en avertissement et au non_juge, jamais « sans écart » (obtenu ${cV.json?.verdict}, exit ${cV.code})`);
+    const cR = await jouer('oracle-bascule.mjs', capture);
+    ligne(cR.code === 1 && cR.json?.verdict === 'FAIL' && durs(cR.json) === 'B-T2 B-T3',
+      `capture · sens rouge : la MÊME page sans l'option reste FAIL exit 1 par B-T2 et B-T3 (obtenu ${cR.json?.verdict}, exit ${cR.code}, ${durs(cR.json)})`);
+    const cS = await jouer('oracle-bascule.mjs', fx('bascule-rouge.html'), '--capture');
+    ligne(cS.code === 1 && cS.json?.verdict === 'FAIL' && durs(cS.json) === 'B-T2' && (cS.json?.non_juge || []).some(n => /^--capture sans effet/.test(n)),
+      `capture · vrai positif conservé : une page qui porte des scripts sans écouteur reste FAIL par B-T2 avec --capture, et le dit (obtenu ${cS.json?.verdict}, ${durs(cS.json)})`);
+    // B-T1 et B-T4 restent jugées : la capture d'une page sans palette sombre (ses scripts ôtés) reste FAIL par B-T4 seule
+    const dossierCapture = fs.mkdtempSync(path.join(os.tmpdir(), 'bascule-capture-'));
+    try {
+      const sansPalette = path.join(dossierCapture, 'capture-sans-palette.html');
+      fs.writeFileSync(sansPalette, fs.readFileSync(fx('bascule-rouge-bt4.html'), 'utf8').replace(/<script>[\s\S]*?<\/script>/g, ''), 'utf8');
+      const cB = await jouer('oracle-bascule.mjs', sansPalette, '--capture');
+      ligne(cB.code === 1 && durs(cB.json) === 'B-T4' && avert(cB.json, 'B-T2'),
+        `capture · B-T4 reste jugée : la capture sans script d'une page sans palette sombre est FAIL par B-T4 seule, B-T2 non jugée (obtenu ${durs(cB.json)})`);
+    } finally {
+      fs.rmSync(dossierCapture, { recursive: true, force: true, maxRetries: 5 });
+    }
+
+    // ── la page servie ──
+    const sV = await jouer('oracle-bascule.mjs', `${base}/verte`);
+    ligne(sV.code === 0 && sV.json?.verdict === 'PASS' && durs(sV.json) === '',
+      `servie · sens vert : la page servie câblée (scripts inline) rend PASS exit 0 (obtenu ${sV.json?.verdict}, exit ${sV.code})`);
+    const sX = await jouer('oracle-bascule.mjs', `${base}/externe`);
+    ligne(sX.code === 0 && sX.json?.verdict === 'PASS' && (sX.json?.non_juge || []).some(n => /ses scripts et feuilles de la même origine intégrés \(1\)/.test(n)),
+      `servie · sens vert : le script externe de la même origine est intégré (1) et la page rend PASS, exit 0 sans plantage de lecture (obtenu ${sX.json?.verdict}, exit ${sX.code}, ${sX.err.trim().slice(0, 60)})`);
+    const sR = await jouer('oracle-bascule.mjs', `${base}/rouge`);
+    ligne(sR.code === 1 && sR.json?.verdict === 'FAIL' && durs(sR.json) === 'B-T2',
+      `servie · sens rouge : la bascule sans écouteur sur la page SERVIE reste FAIL exit 1 par B-T2 (obtenu ${sR.json?.verdict}, exit ${sR.code}, ${durs(sR.json)})`);
+    const s404 = await jouer('oracle-bascule.mjs', `${base}/absente`);
+    ligne(s404.code === 2 && s404.json?.verdict === 'SKIP' && (s404.json?.non_juge || [])[0]?.startsWith('page servie non jugée') && /répond 404/.test((s404.json?.non_juge || [])[0] || ''),
+      `servie · indéterminé : une page qui répond 404 rend SKIP exit 2, motif dit (obtenu ${s404.json?.verdict}, exit ${s404.code})`);
+    const sE = await jouer('oracle-bascule.mjs', `${base}/etat-404`, '--statut-attendu', '404');
+    const sE0 = await jouer('oracle-bascule.mjs', `${base}/etat-404`);
+    const sE2 = await jouer('oracle-bascule.mjs', `${base}/etat-404`, '--statut-attendu', '410');
+    ligne(sE.code === 0 && sE.json?.verdict === 'PASS' && sE0.code === 2 && sE0.json?.verdict === 'SKIP' && sE2.code === 2 && sE2.json?.verdict === 'SKIP',
+      `servie · --statut-attendu (TF-2432) : un écran 404 annoncé est jugé (PASS), sans l'option ou avec un autre code il reste refusé (SKIP exit 2) (obtenu ${sE.json?.verdict}, ${sE0.json?.verdict}, ${sE2.json?.verdict})`);
+    const sT = await jouer('oracle-bascule.mjs', 'http://exemple.invalid/page');
+    ligne(sT.code === 2 && sT.json?.verdict === 'SKIP' && /n'est pas une adresse de la boucle locale/.test((sT.json?.non_juge || [])[0] || ''),
+      `servie · borne : une adresse hors de la boucle locale rend SKIP exit 2 sans aucun accès réseau (obtenu ${sT.json?.verdict}, exit ${sT.code})`);
+
+    // ── le lanceur : la capture + l'instance servie ──
+    const entree = (...a) => brut([path.join(ici, 'run-oracles-design.mjs'), ...a, '--oracle', 'bascule', '--json-only']);
+    const dit = r => (r.json?.oracles || []).filter(o => o.oracle === 'oracle-bascule').map(o => `${o.verdict}`).join('+');
+    const lV = await entree(capture, '--instance', `${base}/verte`);
+    ligne(lV.code === 0 && lV.json?.verdict === 'PASS' && dit(lV) === 'PASS+PASS',
+      `lanceur · sens vert : la capture sans scripts et l'instance servie câblée rendent PASS exit 0, la capture jugée puis la page servie (obtenu ${lV.json?.verdict}, exit ${lV.code}, ${dit(lV)})`);
+    const lR = await entree(capture, '--instance', `${base}/rouge`);
+    ligne(lR.code === 1 && lR.json?.verdict === 'FAIL' && dit(lR) === 'PASS+FAIL',
+      `lanceur · sens rouge : l'instance servie sans écouteur refuse (FAIL exit 1) alors que la capture n'est plus accusée (obtenu ${lR.json?.verdict}, exit ${lR.code}, ${dit(lR)})`);
+    const lN = await entree(capture);
+    ligne(lN.code === 1 && lN.json?.verdict === 'FAIL' && dit(lN) === 'FAIL',
+      `lanceur · sans instance rien ne change : la capture sans scripts reste FAIL exit 1 (obtenu ${lN.json?.verdict}, exit ${lN.code}, ${dit(lN)})`);
+    const lI = await entree(capture, '--instance', `${base}/absente`);
+    ligne(lI.code === 2 && lI.json?.verdict !== 'PASS' && dit(lI) === 'PASS+SKIP',
+      `lanceur · indéterminé : une instance illisible n'est jamais un PASS, la bascule reste non jugée (obtenu ${lI.json?.verdict}, exit ${lI.code}, ${dit(lI)})`);
+  } finally {
+    await new Promise(r => serveur.close(r));
+  }
+}
+
 // TF-2818 (constat du 14/11/2026, factory-digit-ai-fr) — UN VERDICT DIT QUELS ORACLES L'ONT RENDU, ET SE COMPARE AU PRÉCÉDENT.
 // Les oracles ont changé en pleine batterie (commit 903d524, 18:40) : oracle-saisie est passé de PASS à SANS OBJET sur la même page, et rien
 // dans les deux verdicts ne le disait. Sens vert : le verdict porte le sha des oracles (celui du dépôt, jamais inventé hors dépôt) ; deux
