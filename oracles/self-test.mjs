@@ -544,6 +544,16 @@ const CAS = [
     rouge: [fx('bascule-figee-rouge.html')],
   },
   {
+    // TF-3079 (rapport du lot fd3, 05/12/2026) — un script externe NON LU suspend B-T2 et B-T3, il ne les fait pas échouer. La verte est la
+    // fixture bascule-verte dont les scripts en ligne sont remplacés par UN <script src> introuvable : PASS, B-T2 et B-T3 dites non jugées
+    // (le bloc « oracle-bascule (TF-3079) » le vérifie). La rouge est la même page SANS aucun script (la capture de TF-3075, jouée sans
+    // --capture) : rien n'y cache un câblage, B-T2 et B-T3 restent accusées.
+    oracle: 'oracle-bascule.mjs',
+    regles: ['B-T2', 'B-T3'],
+    verte: [fx('bascule-script-externe-introuvable.html')],
+    rouge: [fx('bascule-capture-sans-scripts.html')],
+  },
+  {
     // TF-1980 (29/10/2026) — deux `content` CSS d'une page livrée portaient 0x15 et 0x00 (« \25F7 » lu
     // en octal par un script Python), et les contrôles de livraison rendaient PASS. La rouge porte ces
     // deux octets dans la feuille de style locale liée ; la verte, la même feuille avec l'échappement
@@ -4495,6 +4505,93 @@ for (const cas of CAS) {
       `lanceur · indéterminé : une instance illisible n'est jamais un PASS, la bascule reste non jugée (obtenu ${lI.json?.verdict}, exit ${lI.code}, ${dit(lI)})`);
   } finally {
     await new Promise(r => serveur.close(r));
+  }
+}
+
+// TF-3079 (rapport de l'agent du lot fd3, 05/12/2026) — UN SCRIPT EXTERNE NON LU SUSPEND B-T2 ET B-T3 DANS oracle-bascule, IL NE LES FAIT PAS ÉCHOUER.
+// Une page dont le seul script était un <script src> introuvable rendait B-T2 et B-T3 en bloquant, alors que le non_juge disait ce script non lu.
+// Sens vert : la page dont le seul script est un <script src> introuvable rend PASS exit 0, B-T2 et B-T3 dites non jugées en avertissement et au
+// non_juge (jamais « sans écart »), avec ou sans --capture ; la même chose sur la page SERVIE dont le script répond 404. Sens rouge, le vrai positif
+// conservé : une page SANS aucun script reste FAIL (B-T2, B-T3), une page dont les scripts sont lus sans écouteur reste FAIL (B-T2), et B-T4 reste
+// jugée quand un script n'est pas lu. Une preuve positive n'est pas perdue : une bascule câblée dont un script externe s'ajoute n'affiche aucune
+// règle non jugée.
+{
+  console.log(String.fromCharCode(10) + 'oracle-bascule (TF-3079) — script externe non lu : B-T2 et B-T3 non jugées, jamais un FAIL ; vrai positif conservé');
+  const http = await import('node:http');
+  const brut = argv => new Promise(resolve => {
+    const p = spawn(process.execPath, argv, { env: process.env });
+    let out = '', err = '';
+    p.stdout.on('data', d => { out += d; });
+    p.stderr.on('data', d => { err += d; });
+    p.on('close', code => { let json = null; try { json = JSON.parse(out.trim()); } catch { /* illisible : la ligne le dira */ } resolve({ code, json, err }); });
+  });
+  const jouer = (...a) => brut([path.join(ici, 'oracle-bascule.mjs'), ...a, '--json-only']);
+  const durs = j => (j?.findings || []).filter(f => f.sev === 'bloquant' || f.sev === 'majeur').map(f => f.regle).sort().join(' ');
+  const avert = (j, r) => (j?.findings || []).some(f => f.sev === 'avertissement' && f.regle === r);
+  const nj = (j, re) => (j?.non_juge || []).some(n => re.test(n));
+  const lire = nom => fs.readFileSync(fx(nom), 'utf8');
+  const externeAjoute = html => html.replace(/(\r?\n)(\s*)<\/body>/, (m, nl, sp) => `${nl}${sp}<script src="/autre-introuvable.js"></script>${nl}${sp}</body>`);
+  const dossier = fs.mkdtempSync(path.join(os.tmpdir(), 'bascule-externe-'));
+  const verte = lire('bascule-verte.html');
+  const pageServie = { '/introuvable': lire('bascule-script-externe-introuvable.html') };    // son script, app-introuvable.js, répond 404 à l'origine servie
+  const serveur = http.createServer((q, r) => {
+    if (pageServie[q.url]) { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); r.end(pageServie[q.url]); }
+    else { r.writeHead(404); r.end('absent'); }
+  });
+  await new Promise(r => serveur.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${serveur.address().port}`;
+  try {
+    // ── sens vert : le script externe introuvable ──
+    const externe = fx('bascule-script-externe-introuvable.html');
+    const eV = await jouer(externe);
+    ligne(eV.code === 0 && eV.json?.verdict === 'PASS' && durs(eV.json) === '' && avert(eV.json, 'B-T2') && avert(eV.json, 'B-T3')
+      && nj(eV.json, /^B-T2 non jugée : script externe non lu/) && nj(eV.json, /^B-T3 non jugée : script externe non lu/)
+      && !(eV.json?.findings || []).some(f => /sans écart/.test(f.msg)),
+      `script externe · sens vert : le seul script est un <script src> introuvable, PASS exit 0, B-T2 et B-T3 dites non jugées en avertissement et au non_juge, jamais « sans écart » (obtenu ${eV.json?.verdict}, exit ${eV.code}, ${durs(eV.json) || 'aucune dure'})`);
+    const eM = await brut([path.join(ici, 'oracle-bascule.mjs'), externe]);    // sans --json-only : le message de verdict sort sur stderr
+    ligne(/B-T1, B-T4 sans écart ; B-T2 et B-T3 non jugées \(script externe non lu, TF-3079\)/.test(eM.err),
+      `script externe · le message de PASS cite B-T1 et B-T4 seules comme « sans écart » et dit B-T2 et B-T3 non jugées (obtenu ${eM.err.trim().slice(0, 120)})`);
+    const eC = await jouer(externe, '--capture');
+    ligne(eC.code === 0 && eC.json?.verdict === 'PASS' && durs(eC.json) === '' && avert(eC.json, 'B-T2') && !nj(eC.json, /^--capture sans effet/),
+      `script externe · avec --capture : même verdict, et l'option ne prétend pas que le câblage est « jugé en entier » (obtenu ${eC.json?.verdict}, exit ${eC.code})`);
+
+    // ── la page servie dont le script répond 404 ──
+    const sV = await jouer(`${base}/introuvable`);
+    ligne(sV.code === 0 && sV.json?.verdict === 'PASS' && durs(sV.json) === '' && avert(sV.json, 'B-T2') && avert(sV.json, 'B-T3') && nj(sV.json, /ressource liée de la page servie non intégrée : app-introuvable\.js/),
+      `script externe · page servie : le script répond 404, il reste lié et non intégré, PASS exit 0, B-T2 et B-T3 non jugées (obtenu ${sV.json?.verdict}, exit ${sV.code}, ${durs(sV.json) || 'aucune dure'})`);
+
+    // ── sens rouge : le vrai positif conservé ──
+    const sans = await jouer(fx('bascule-capture-sans-scripts.html'));
+    ligne(sans.code === 1 && sans.json?.verdict === 'FAIL' && durs(sans.json) === 'B-T2 B-T3',
+      `script externe · sens rouge : une page SANS aucun script reste FAIL exit 1 par B-T2 et B-T3 (obtenu ${sans.json?.verdict}, exit ${sans.code}, ${durs(sans.json)})`);
+    const lus = await jouer(fx('bascule-rouge.html'));
+    ligne(lus.code === 1 && lus.json?.verdict === 'FAIL' && durs(lus.json) === 'B-T2' && !avert(lus.json, 'B-T3'),
+      `script externe · sens rouge : une page dont les scripts sont lus sans écouteur reste FAIL exit 1 par B-T2 (obtenu ${lus.json?.verdict}, exit ${lus.code}, ${durs(lus.json)})`);
+    const lusMaisExterne = path.join(dossier, 'rouge-avec-externe.html');
+    fs.writeFileSync(lusMaisExterne, externeAjoute(lire('bascule-rouge.html')), 'utf8');
+    const lE = await jouer(lusMaisExterne);
+    ligne(lE.code === 0 && lE.json?.verdict === 'PASS' && avert(lE.json, 'B-T2'),
+      `script externe · une page sans écouteur en ligne à laquelle s'ajoute un script externe non lu : l'absence ne se prouve plus, B-T2 non jugée (obtenu ${lE.json?.verdict}, exit ${lE.code}, ${durs(lE.json) || 'aucune dure'})`);
+    const sansPalette = path.join(dossier, 'externe-sans-palette.html');
+    fs.writeFileSync(sansPalette, externeAjoute(lire('bascule-rouge-bt4.html').replace(/<script>[\s\S]*?<\/script>\r?\n?/g, '')), 'utf8');
+    const bT4 = await jouer(sansPalette);
+    ligne(bT4.code === 1 && durs(bT4.json) === 'B-T4' && avert(bT4.json, 'B-T2'),
+      `script externe · B-T4 reste jugée : sans palette sombre la page est FAIL par B-T4 seule, B-T2 non jugée (obtenu ${durs(bT4.json)})`);
+    const sansBouton = path.join(dossier, 'externe-sans-bouton.html');
+    fs.writeFileSync(sansBouton, externeAjoute(lire('bascule-rouge-bt1.html').replace(/<script>[\s\S]*?<\/script>\r?\n?/g, '')), 'utf8');
+    const bT1 = await jouer(sansBouton);
+    ligne(bT1.code === 1 && durs(bT1.json) === 'B-T1',
+      `script externe · B-T1 reste jugée : une palette sombre sans bouton reste FAIL par B-T1 quand un script externe n'est pas lu (obtenu ${durs(bT1.json)})`);
+
+    // ── une preuve positive n'est pas perdue ──
+    const cablee = path.join(dossier, 'verte-avec-externe.html');
+    fs.writeFileSync(cablee, externeAjoute(verte), 'utf8');
+    const cB = await jouer(cablee);
+    ligne(cB.code === 0 && cB.json?.verdict === 'PASS' && !avert(cB.json, 'B-T2') && !avert(cB.json, 'B-T3') && /sans écart/.test(JSON.stringify(cB.json?.findings)),
+      `script externe · une bascule câblée et persistée en ligne, à laquelle s'ajoute un script externe, reste PASS sans règle non jugée (obtenu ${cB.json?.verdict}, ${(cB.json?.findings || []).map(f => f.sev + ' ' + f.regle).join(' ')})`);
+  } finally {
+    await new Promise(r => serveur.close(r));
+    fs.rmSync(dossier, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 

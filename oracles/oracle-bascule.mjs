@@ -42,7 +42,8 @@
 //   - la révocation par projet (frontmatter docs/projet/PARAMETRAGE.md) : hors périmètre
 //     d'un fichier HTML unique ;
 //   - le câblage porté par un script externe ou un framework (React/Vue/Web Components) :
-//     analyse statique limitée au JS inline ;
+//     analyse statique limitée au JS inline ; tant qu'un <script src> reste non lu, B-T2 et B-T3 ne s'accusent pas sur une ABSENCE : elles sont
+//     dites non jugées (avertissement et non_juge), jamais un FAIL (TF-3079) ;
 //   - la corrélation causale stricte écouteur→mutation : ce contrôle vérifie leur
 //     coprésence (écouteur sur CE bouton + mutation data-theme quelque part dans le JS
 //     inline), pas un suivi de flux d'exécution complet.
@@ -103,6 +104,8 @@ const add = (sev, regle, msg, where) => F.push({ sev, regle, msg, where });
 // TF-2811 : une absence que l'oracle ne peut pas prouver (feuille locale non lue) n'est ni un bloquant ni un PASS — le verdict est SKIP.
 let nonMesure = false;
 let feuillesLues = [];
+// TF-3079 : les règles que l'oracle dit NON JUGÉES (script externe non lu) ; le message de PASS ne les compte pas parmi les règles « sans écart ».
+const nonJugees = [];
 
 // TF-2535 — « sans écart » dit qu'un jugement a eu lieu : un SKIP n'a rien jugé, il ne rend jamais cette ligne.
 function sortir(verdict, code) {
@@ -237,10 +240,20 @@ const texteAnalyse = texteScripts + '\n' + boutonOnclick;
 // TF-3075 — une capture dont les scripts sont ôtés : aucun <script> (inline ou src) et aucun onclick sur le bouton. Le câblage n'y est pas
 // lisible, son absence ne prouve rien (B-T2, B-T3) ; la page servie se joue à part. Une page qui porte un script est jugée en entier.
 const captureSansScripts = capture && elements(root, 'script').length === 0 && !boutonOnclick;
-if (capture && !captureSansScripts) {
+// TF-3079 (rapport de l'agent du lot fd3, 05/12/2026) — UN SCRIPT EXTERNE NON LU SUSPEND B-T2 ET B-T3, IL NE LES FAIT PAS ÉCHOUER. Une page dont
+// le seul script était un <script src> introuvable rendait B-T2 et B-T3 en bloquant, alors que le non_juge disait que ce script n'était pas lu :
+// l'oracle accusait l'absence d'un écouteur dans un texte qu'il n'avait pas lu. Tout <script src> qui reste dans la page jugée est un script non
+// lu (un fichier jugé n'en suit aucun ; une page servie en a déjà intégré ceux de sa boucle locale, ne restent que les introuvables et les tiers).
+// Tant qu'il en reste un, l'ABSENCE d'écouteur, de mutation ou de persistance ne se prouve pas : elle est dite non jugée (avertissement et non_juge),
+// jamais un FAIL. Ce qui est lu et conforme reste PASS ; une page SANS aucun script, et une page dont tous les scripts sont lus sans écouteur,
+// restent accusées.
+const scriptsExternes = elements(root, 'script').filter(s => s.attrs && Object.prototype.hasOwnProperty.call(s.attrs, 'src'));
+const scriptExterneNonLu = scriptsExternes.length > 0;
+const refsExternes = scriptsExternes.map(s => String(s.attrs.src || '(src vide)').slice(0, 80)).slice(0, 3).join(', ') + (scriptsExternes.length > 3 ? `, … (${scriptsExternes.length} au total)` : '');
+if (capture && !captureSansScripts && !scriptExterneNonLu) {
   NON_JUGE.push('--capture sans effet : la page porte au moins un script (ou un onclick sur le bouton), son câblage et sa persistance sont jugés en entier (B-T2, B-T3)');
 }
-if (elements(root, 'script').some(s => s.attrs && Object.prototype.hasOwnProperty.call(s.attrs, 'src'))) {
+if (scriptExterneNonLu) {
   NON_JUGE.push('au moins un <script src="…"> détecté : son contenu n\'est pas analysé (câblage éventuellement porté par lui, hors périmètre)');
 }
 
@@ -416,6 +429,12 @@ if (bouton && captureSansScripts) {
     'câblage non jugé : capture sans aucun script (--capture), l\'écouteur et la mutation de data-theme ne sont pas lisibles ; ' +
     'jouer l\'oracle sur la page SERVIE (adresse de la boucle locale, ou --instance du lanceur), où une bascule sans écouteur reste refusée', file);
   NON_JUGE.push('B-T2 non jugée : capture sans aucun script (--capture, TF-3075) — le câblage de la bascule n\'a pas été vérifié, il n\'est pas non plus refusé');
+} else if (bouton && scriptExterneNonLu && !(ecouteurTrouve && mutationTrouvee)) {
+  add('avertissement', 'B-T2',
+    `câblage non jugé : ${scriptsExternes.length} script(s) externe(s) non lu(s) (${refsExternes}) ; l'écouteur de clic ou la mutation de data-theme peut y vivre, ` +
+    'leur absence dans le JS inline ne se prouve pas. Jouer l\'oracle sur la page SERVIE (adresse de la boucle locale, ou --instance du lanceur), où un script de la même origine est lu', 'script externe');
+  NON_JUGE.push('B-T2 non jugée : script externe non lu (TF-3079) — le câblage de la bascule n\'a pas été vérifié, il n\'est pas non plus refusé');
+  nonJugees.push('B-T2');
 } else if (bouton) {
   if (!ecouteurTrouve) {
     add('bloquant', 'B-T2',
@@ -483,6 +502,13 @@ if (captureSansScripts) {
     'un accès localStorage existe mais sa clé n\'est pas rattachable au thème par lecture statique. ' +
     CONVENTION_CLE, 'JS inline');
   NON_JUGE.push('B-T3 : persistance présente sous une clé non résolue — la sauvegarde du thème n\'a PAS été vérifiée, elle n\'est pas non plus refusée');
+} else if (scriptExterneNonLu && !(A_ECRITURE && A_LECTURE)) {
+  // TF-3079 : la persistance (lecture, écriture ou les deux) peut vivre dans le script non lu ; son absence ne se prouve pas.
+  add('avertissement', 'B-T3',
+    `persistance non jugée : ${scriptsExternes.length} script(s) externe(s) non lu(s) (${refsExternes}) ; la lecture et l'écriture de localStorage peuvent y vivre, ` +
+    'leur absence dans le JS inline ne se prouve pas. À juger sur la page SERVIE', 'script externe');
+  NON_JUGE.push('B-T3 non jugée : script externe non lu (TF-3079) — la persistance du thème n\'a pas été vérifiée, elle n\'est pas non plus refusée');
+  nonJugees.push('B-T3');
 } else if (!A_ECRITURE && !A_LECTURE) {
   add('bloquant', 'B-T3',
     'aucune persistance localStorage déclarée pour le thème (ni lecture ni écriture d\'une clé de thème). ' +
@@ -538,7 +564,7 @@ conclure();
 function conclure() {
 F.sort((a, b) => ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[a.sev] - ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[b.sev]);
 const durs = F.filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
-if (!jsonOnly) process.stderr.write(durs.length ? `FAIL — ${durs.length} écart(s) dur(s)\n` : nonMesure ? 'SKIP — NON_MESURE : feuille liée locale non lue\n' : captureSansScripts ? 'PASS — B-T1 et B-T4 sans écart ; B-T2 et B-T3 non jugées (capture sans script, TF-3075)\n' : `PASS — ${PLAGE_JOUEE} sans écart\n`);
+if (!jsonOnly) process.stderr.write(durs.length ? `FAIL — ${durs.length} écart(s) dur(s)\n` : nonMesure ? 'SKIP — NON_MESURE : feuille liée locale non lue\n' : captureSansScripts ? 'PASS — B-T1 et B-T4 sans écart ; B-T2 et B-T3 non jugées (capture sans script, TF-3075)\n' : nonJugees.length ? `PASS — ${plageDeRegles(REGLES_JOUEES.filter(r => !nonJugees.includes(r)))} sans écart ; ${nonJugees.join(' et ')} non jugée${nonJugees.length > 1 ? 's' : ''} (script externe non lu, TF-3079)\n` : `PASS — ${PLAGE_JOUEE} sans écart\n`);
 if (durs.length) sortir('FAIL', 1);
 if (nonMesure) sortir('SKIP', 2);
 sortir('PASS', 0);
