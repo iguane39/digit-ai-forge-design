@@ -442,10 +442,12 @@ if (!estPdf) {
       const ecart = cy - meilleure.cy;                     // positif : la pastille est SOUS le centre de la ligne
       if (Math.abs(ecart) <= Math.max(1.5, 0.12 * meilleure.taille)) continue;
       const dur = !meilleure.estimee || Math.abs(ecart) > Math.max(3, 0.25 * meilleure.taille);
-      add(dur ? 'majeur' : 'avertissement', 'DP6',
-        `pastille décalée de ${Math.abs(ecart).toFixed(1)} pt ${ecart > 0 ? 'SOUS' : 'AU-DESSUS de'} la première ligne de son texte « ${meilleure.texte.trim().slice(0, 40)} » `
-        + `(${meilleure.taille} pt, ${meilleure.estimee ? 'ligne estimée' : 'ligne mesurée'}, tolérance ${Math.max(1.5, 0.12 * meilleure.taille).toFixed(1)} pt) : centrer la pastille sur la ligne`,
-        `${lieu(p)}, pastille à x=${pa.x.toFixed(0)} pt y=${pa.y.toFixed(0)} pt`);
+      const message = `pastille décalée de ${Math.abs(ecart).toFixed(1)} pt ${ecart > 0 ? 'SOUS' : 'AU-DESSUS de'} la première ligne de son texte « ${meilleure.texte.trim().slice(0, 40)} » `
+        + `(${meilleure.taille} pt, ${meilleure.estimee ? 'ligne estimée' : 'ligne mesurée'}, tolérance ${Math.max(1.5, 0.12 * meilleure.taille).toFixed(1)} pt) : centrer la pastille sur la ligne`;
+      const lieuPastille = `${lieu(p)}, pastille à x=${pa.x.toFixed(0)} pt y=${pa.y.toFixed(0)} pt`;
+      // deux appels littéraux : le verrou des règles jouées (self-test-regles-jouees.mjs) lit `add('sév', 'Xn', …)` dans le source
+      if (dur) add('majeur', 'DP6', message, lieuPastille);
+      else add('avertissement', 'DP6', message, lieuPastille);
     }
   }
   if (!pastillesVues) {

@@ -1147,7 +1147,7 @@ de vide sous les cartes (5,3 mm sur la version du 25/09), vu par la seule sonde 
 l'émulation d'impression de Playwright place les cartes 2,2 mm plus haut que l'impression Chrome (TF-2385).
 
 L'oracle lit la géométrie du rendu en points (`lib/lire_document_imprime.py` : PyMuPDF pour un PDF, python-pptx pour un
-PPTX) et juge cinq règles. Une page HTML est d'abord imprimée en PDF par Chromium (`lib/imprimer_page.py`). Les seuils de
+PPTX) et juge six règles (DP6, TF-2803, a été ajoutée le 05/12/2026). Une page HTML est d'abord imprimée en PDF par Chromium (`lib/imprimer_page.py`). Les seuils de
 DP1 à DP3 sont ceux de la norme ou de la règle S1 ; celui de DP4 et DP5 est un réglage de la forge (10 mm, `--seuil-mm`),
 posé entre les deux mesures du retour.
 
@@ -1158,10 +1158,11 @@ posé entre les deux mesures du retour.
 | DP3 | texte ou image qui sort de la page ; texte PDF qui dépasse du bloc qui le porte ; texte PPTX dont la hauteur estimée dépasse sa boîte | majeur ; avertissement pour l'estimation |
 | DP4 | PDF : les pieds de deux colonnes côte à côte diffèrent de plus du seuil | majeur |
 | DP5 | PDF : une page suivie d'une autre s'arrête plus haut que la page la plus pleine, de plus du seuil | majeur |
+| DP6 | pastille de liste (forme pleine d'au plus 16 pt de côté, à peu près carrée) dont le centre diffère de celui de la première ligne du texte qui la suit (à moins de 30 pt) de plus de max(1,5 pt ; 12 % de la taille) — TF-2803 | majeur (PDF : ligne mesurée) ; PPTX : ligne estimée, avertissement jusqu'à max(3 pt ; 25 %), majeur au-delà |
 
 | Domaine | Oracle (invocation) | Type | Statut |
 |---|---|---|---|
-| Support imprimé ou projeté : PPTX et PDF | `node c:/dev/digit-ai-forge-design/oracles/oracle-document-imprime.mjs <fichier.pptx\|.pdf\|.html> [--seuil-mm 10] [--pages-libres 1,4]` — DP1 forme accolée à un bloc, DP2 contraste, DP3 débordement, DP4 équilibre des colonnes, DP5 vide sous le contenu | cli | candidat |
+| Support imprimé ou projeté : PPTX et PDF | `node c:/dev/digit-ai-forge-design/oracles/oracle-document-imprime.mjs <fichier.pptx\|.pdf\|.html> [--seuil-mm 10] [--pages-libres 1,4]` — DP1 forme accolée à un bloc, DP2 contraste, DP3 débordement, DP4 équilibre des colonnes, DP5 vide sous le contenu, DP6 pastille de liste centrée sur sa première ligne | cli | candidat |
 
 ```json
 [
