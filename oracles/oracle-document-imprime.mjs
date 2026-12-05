@@ -23,6 +23,9 @@
 //   DP4  équilibre des colonnes (PDF) : les pieds de deux colonnes côte à côte diffèrent de plus du seuil — hors tableaux (TF-2892)
 //   DP5  vide sous le contenu (PDF) : une page suivie d'une autre s'arrête plus haut que la page la plus pleine,
 //        de plus du seuil — les 19,8 mm sous les cartes de la page 1
+//   DP6  pastille de liste décalée sous (ou sur) la première ligne de son texte (PPTX, PDF) : le centre de la pastille et celui de
+//        la ligne diffèrent de plus de max(1,5 pt ; 12 % de la taille) — les 4 pt sous la ligne de 56 puces du 23/11/2026 (TF-2803).
+//        PDF : ligne mesurée ; PPTX : première ligne estimée, avertissement jusqu'à max(3 pt ; 25 %), refus au-delà
 //
 // DP4 et DP5 sont des règles de PAGE IMPRIMÉE : sur un PDF exporté d'une présentation (métadonnées PowerPoint ou Impress), elles ne sont
 // pas jouées, et la sortie le dit (non_juge, plage « DP1–DP3 », ligne de synthèse) : jamais un PASS silencieux (TF-2979, TF-2982).
@@ -45,10 +48,12 @@ import { fileURLToPath } from 'node:url';
 import { parse as couleur, contrast } from './lib/color.mjs';
 import { plageDeRegles } from './lib/regles-jouees.mjs';
 // TF-2287 — les règles que l'oracle JOUE, déclarées UNE fois ; la plage citée à la sortie en dérive, jamais écrite en dur.
-const REGLES_JOUEES = ['DP1', 'DP2', 'DP3', 'DP4', 'DP5'];
+const REGLES_JOUEES = ['DP1', 'DP2', 'DP3', 'DP4', 'DP5', 'DP6'];
 // TF-2979 et TF-2982 — un PDF issu d'une présentation (PowerPoint, Impress) n'est pas une page imprimée : DP4 et DP5 n'y sont pas jouées,
 // et la plage citée à la sortie ne les cite plus (sous-plage dérivée d'une seconde liste, comme oracle-images, TF-2293).
 const REGLES_SANS_OBJET_DECK = ['DP4', 'DP5'];
+// TF-2803 — DP6 (pastille de liste décalée sous sa ligne) n'a d'objet que s'il existe une pastille : sans elle, la plage citée ne la compte pas.
+const REGLES_SANS_OBJET_PASTILLE = ['DP6'];
 let PLAGE_JOUEE = plageDeRegles(REGLES_JOUEES);
 
 const DOM = 'Support imprimé ou projeté : PPTX et PDF';
@@ -386,6 +391,71 @@ if (!estPdf) {
   }
   NJ.push('DP4 écarte de ses colonnes le texte et les aplats des TABLEAUX que PyMuPDF reconnaît à leurs traits ou aplats de cellule (2 lignes et 2 colonnes au moins) ; un tableau SANS trait ni aplat de cellule se reconnaît à ses lignes : au moins 3 textes de deux colonnes qui commencent à la même ordonnée (à 0,3 mm près) en font les colonnes d\'un tableau, non jugées (TF-2892) ; un bloc de texte qui traverse la gouttière (des segments qui commencent dans les deux colonnes, PyMuPDF fusionnant parfois les lignes d\'un tableau sans trait) compte comme une ligne du même tableau, avec les alignements. Limite : deux vraies colonnes de texte dont 3 blocs commencent à la même ordonnée, ou qu\'un bloc relie 3 fois, seraient lues comme un tableau ; des cartes, qui sont des aplats, ne comptent pour aucun des deux');
   NJ.push(`DP4 et DP5 : seuil unique de ${SEUIL_MM} mm, posé entre 19,8 mm (refusé) et 5,3 mm (accepté) des retours du 25 et 28/09/2026 — un réglage de la forge, à réviser sur les retours des produits ; un pied de page courant (numéro de page, élément répété) n'est pas du contenu`);
+}
+
+// ── DP6 · pastille décalée sous (ou sur) la première ligne de son texte (TF-2803) ──────────────────────────────────────────────
+// Le 23/11/2026, le porteur a relevé sur 7 diapositives d'un support de direction artistique des pastilles de liste posées 4 pt SOUS la
+// première ligne de leur texte (décalage fixe, 56 occurrences) ; aucun des quatre juges joués (oracle-da-pptx, oracle-document-imprime, la
+// charte PPTX) ne mesurait cette géométrie, et le produit a écrit le sien. Une pastille est une forme pleine d'au plus 16 pt de côté, à peu
+// près carrée (disque, carré), dont le bord droit est à moins de 30 pt à GAUCHE du début d'une ligne de texte. Elle doit être centrée sur
+// cette ligne : le centre de la pastille et le centre de la ligne diffèrent d'au plus max(1,5 pt ; 12 % de la taille du texte).
+//   PDF  : la ligne est MESURÉE (boîte de chaque ligne de texte lue par PyMuPDF) ; au-delà de la tolérance, majeur.
+//   PPTX : la première ligne du cadre est ESTIMÉE (marge haute + 0,6 × taille × interligne, ancrage en haut ; ancrage au milieu seulement
+//          pour un paragraphe d'une ligne) ; au-delà de la tolérance, avertissement, majeur au-delà de max(3 pt ; 25 % de la taille).
+// Une pastille que cette géométrie n'apparie à aucune ligne (autre ligne d'une liste dans le même cadre, texte ancré au milieu ou en bas,
+// taille de police héritée) n'est PAS jugée : elle est comptée et dite au non_juge, jamais lue comme alignée.
+{
+  const LARGEUR_MAX_PASTILLE = 16, PORTEE_X = 30;
+  let pastillesVues = 0, appariees = 0, sansLigne = 0, cadresNonEstimes = 0;
+  for (const p of doc.pages) {
+    const pastilles = p.elements.filter(e => e.type === 'forme' && e.fond && !e.indecidable && e.w >= 2 && e.h >= 2
+      && e.w <= LARGEUR_MAX_PASTILLE && e.h <= LARGEUR_MAX_PASTILLE && Math.max(e.w, e.h) / Math.min(e.w, e.h) <= 1.6);
+    if (!pastilles.length) continue;
+    pastillesVues += pastilles.length;
+    const lignes = [];
+    for (const t of p.elements) {
+      if (t.type !== 'texte') continue;
+      if (estPdf) {
+        for (const s of t.spans) lignes.push({ x0: s.bbox[0], cy: (s.bbox[1] + s.bbox[3]) / 2, taille: s.taille, texte: s.texte, estimee: false });
+        continue;
+      }
+      const s0 = t.spans[0];
+      const caracteres = t.spans.reduce((n, s) => n + s.texte.length, 0);
+      const largeurUtile = t.w - (t.marge_gauche ?? 0) - (t.marge_droite ?? 0);
+      const uneLigne = t.paragraphes === 1 && caracteres * 0.55 * s0.taille <= largeurUtile;
+      if (s0.taille_supposee || !(t.ancrage === 'haut' || (t.ancrage === 'milieu' && uneLigne))) { cadresNonEstimes++; continue; }
+      const m = t.interligne && t.interligne.type === 'multiple' ? t.interligne.valeur : 1;
+      const cy = t.ancrage === 'milieu' ? t.y + t.h / 2
+        : t.y + (t.marge_haut ?? 3.6) + (t.interligne && t.interligne.type === 'exact' ? t.interligne.valeur / 2 : 0.6 * s0.taille * m);
+      lignes.push({ x0: t.x + (t.marge_gauche ?? 7.2), cy, taille: s0.taille, texte: s0.texte, estimee: true });
+    }
+    for (const pa of pastilles) {
+      const droite = pa.x + pa.w, cy = pa.y + pa.h / 2;
+      let meilleure = null;
+      for (const l of lignes) {
+        const gap = l.x0 - droite;
+        if (gap < -2 || gap > PORTEE_X || Math.abs(cy - l.cy) > l.taille) continue;
+        if (!meilleure || Math.abs(cy - l.cy) < Math.abs(cy - meilleure.cy)) meilleure = l;
+      }
+      if (!meilleure) { sansLigne++; continue; }
+      appariees++;
+      const ecart = cy - meilleure.cy;                     // positif : la pastille est SOUS le centre de la ligne
+      if (Math.abs(ecart) <= Math.max(1.5, 0.12 * meilleure.taille)) continue;
+      const dur = !meilleure.estimee || Math.abs(ecart) > Math.max(3, 0.25 * meilleure.taille);
+      add(dur ? 'majeur' : 'avertissement', 'DP6',
+        `pastille décalée de ${Math.abs(ecart).toFixed(1)} pt ${ecart > 0 ? 'SOUS' : 'AU-DESSUS de'} la première ligne de son texte « ${meilleure.texte.trim().slice(0, 40)} » `
+        + `(${meilleure.taille} pt, ${meilleure.estimee ? 'ligne estimée' : 'ligne mesurée'}, tolérance ${Math.max(1.5, 0.12 * meilleure.taille).toFixed(1)} pt) : centrer la pastille sur la ligne`,
+        `${lieu(p)}, pastille à x=${pa.x.toFixed(0)} pt y=${pa.y.toFixed(0)} pt`);
+    }
+  }
+  if (!pastillesVues) {
+    NJ.push('DP6 SANS OBJET : aucune pastille (forme pleine d\'au plus 16 pt de côté, à peu près carrée) dans le document — l\'alignement des puces n\'a pas été jugé');
+    PLAGE_JOUEE = plageDeRegles(REGLES_JOUEES.filter(r => !(deckPdf ? REGLES_SANS_OBJET_DECK : []).includes(r) && !REGLES_SANS_OBJET_PASTILLE.includes(r)));
+  } else {
+    NJ.push(`DP6 : ${pastillesVues} pastille(s) de liste vue(s), ${appariees} appariée(s) à une ligne de texte et jugée(s)${sansLigne ? `, ${sansLigne} sans ligne appariée (autre ligne d'une liste dans le même cadre, ou texte non estimable) : NON JUGÉE(S)` : ''}`
+      + `${cadresNonEstimes ? ` ; ${cadresNonEstimes} cadre(s) de texte PPTX dont la première ligne ne s'estime pas (ancrage au milieu ou en bas sur plusieurs lignes, taille de police héritée)` : ''}`);
+    if (!estPdf) NJ.push('DP6 sur un PPTX ESTIME la première ligne (marge haute du cadre + 0,6 × la taille × l\'interligne, polices réelles et retours à la ligne non lus) : un écart estimé est un avertissement jusqu\'à max(3 pt ; 25 % de la taille), refusé au-delà ; l\'export PDF puis cet oracle sur ce PDF mesure la ligne');
+  }
 }
 
 // ── Verdict ─────────────────────────────────────────────────────────────────

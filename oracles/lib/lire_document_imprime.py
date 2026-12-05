@@ -276,12 +276,28 @@ def lire_pptx(chemin):
                             c = palette.get('dk1', '#000000')
                         gras = bool(r.font.bold) if r.font.bold is not None else bool(p.font.bold)
                         spans.append({'texte': r.text, 'taille': float(taille), 'gras': gras, 'couleur': c, 'herite': herite,
-                                      'bbox': [x, y, x + w, y + h]})
+                                      'bbox': [x, y, x + w, y + h],
+                                      'taille_supposee': r.font.size is None and p.font.size is None})
                 if spans:
                     tf = sh.text_frame
+                    # TF-2803 : de quoi estimer où tombe la première ligne (DP6) : marges du cadre, ancrage vertical (l'attribut absent vaut « haut »
+                    # au schéma OOXML), interligne du premier paragraphe qui porte du texte. Aucun de ces champs n'est lu par DP1 à DP5.
+                    ancres = {'TOP': 'haut', 'MIDDLE': 'milieu', 'BOTTOM': 'bas'}
+                    try:
+                        ancrage = ancres.get(tf.vertical_anchor.name, 'autre') if tf.vertical_anchor is not None else 'haut'
+                    except Exception:
+                        ancrage = 'autre'
+                    interligne = None
+                    premier = next((p for p in tf.paragraphs if p.text.strip()), None)
+                    if premier is not None and premier.line_spacing is not None:
+                        ls = premier.line_spacing
+                        interligne = {'type': 'multiple', 'valeur': float(ls)} if isinstance(ls, float) else {'type': 'exact', 'valeur': float(ls) * ECHELLE}
                     elements.append({'type': 'texte', 'x': x, 'y': y, 'w': w, 'h': h, 'spans': spans,
                                      'retour_auto': bool(tf.word_wrap) if tf.word_wrap is not None else True,
-                                     'ajuste': str(tf.auto_size) if tf.auto_size is not None else None})
+                                     'ajuste': str(tf.auto_size) if tf.auto_size is not None else None,
+                                     'marge_haut': float(tf.margin_top) * ECHELLE, 'marge_gauche': float(tf.margin_left) * ECHELLE,
+                                     'marge_droite': float(tf.margin_right) * ECHELLE, 'ancrage': ancrage, 'interligne': interligne,
+                                     'paragraphes': sum(1 for p in tf.paragraphs if p.text.strip())})
 
     for i, slide in enumerate(prs.slides, 1):
         elements = []

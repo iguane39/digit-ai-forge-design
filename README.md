@@ -122,7 +122,7 @@ node oracles/self-test-baseline.mjs                           # verrou dédié (
 node oracles/oracle-logo-petit.mjs <logo.svg>… [--fond '#FFFFFF']… [--sortie <dossier>]   # LP1–LP5 : le logo tient-il à 16 et 32 px ? (TF-2074)
 node oracles/oracle-erreurs-formulaire.mjs <page.html|url>… [--etat-connexion etat.json] [--proximite px] [--accepter-certificat-local]   # EF0–EF5 : une saisie refusée se dit sous son champ (TF-2172)
 
-node oracles/oracle-document-imprime.mjs <fichier.pptx|.pdf|.html> [--seuil-mm 10] [--pages-libres 1,4]   # DP1–DP5 : les supports sans CSS, deck PPTX et PDF imprimé (TF-2386) ; une page HTML est imprimée en PDF par Chromium d'abord ;
+node oracles/oracle-document-imprime.mjs <fichier.pptx|.pdf|.html> [--seuil-mm 10] [--pages-libres 1,4]   # DP1–DP6 : les supports sans CSS, deck PPTX et PDF imprimé (TF-2386) ; DP6 : une pastille de liste centrée sur la première ligne de son texte (TF-2803) ; une page HTML est imprimée en PDF par Chromium d'abord ;
 # DP4 équilibre des colonnes et DP5 vide sous le contenu se lisent sur le PDF imprimé (TF-2385) ; DP4 ne juge que des colonnes de page, le texte d'un tableau n'en est pas une, qu'il soit reconnu à ses traits ou, sans trait, à 3 lignes de cellules alignées (TF-2892) ; DP4 et DP5 ne se jouent pas sur un PDF issu d'une présentation (créateur ou producteur « PowerPoint » ou « Impress » dans les métadonnées) : une diapositive n'est pas une page, la sortie les dit non jouées (TF-2979, TF-2982) ; une bordure en tirets n'est pas un aplat (TF-2978) ; Python avec pymupdf et python-pptx requis, sinon SKIP motivé
 
 node oracles/oracle-clip.mjs <dossier du clip> [--mp4 <clip.mp4>] [--ffprobe <chemin>]   # CL1–CL7 : un clip du skill clip-de-presentation (TF-2405) — MP4 par ffprobe, planches,

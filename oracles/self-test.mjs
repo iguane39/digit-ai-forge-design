@@ -1034,6 +1034,26 @@ const CAS = [
     rouge: [fx('document-imprime/livret-rouge.pdf')],
   },
   {
+    // TF-2803 (23/11/2026) — DES PASTILLES DE LISTE DÉCALÉES SOUS LEUR TEXTE, QU'AUCUN ORACLE NE MESURAIT. Le porteur a relevé 56 puces posées
+    // 4 pt sous la première ligne sur 7 diapositives, quatre indices jugés conformes ; le produit a écrit son propre juge. La fixture verte est
+    // une liste de 5 items dont chaque pastille est centrée sur la première ligne de son texte ; la rouge est la même diapositive, pastilles
+    // 4 pt plus bas (fabrique : fixtures/document-imprime/generer-puces.py). Sur un PPTX la ligne est estimée ; DP6 refuse un écart de 4 pt sur
+    // du 14 pt, et la verte reste PASS.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP6'],
+    verte: [fx('document-imprime/puces-verte.pptx')],
+    rouge: [fx('document-imprime/puces-rouge.pptx')],
+  },
+  {
+    // TF-2803 — la même liste en PDF : la ligne n'est plus estimée, elle est lue (boîte de chaque ligne de texte par PyMuPDF).
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP6'],
+    verte: [fx('document-imprime/puces-verte.pdf')],
+    rouge: [fx('document-imprime/puces-rouge.pdf')],
+  },
+  {
     // TF-2385 (retour du 28/09/2026, RV-205) — L'ÉQUILIBRE DES COLONNES SE LIT SUR LE PDF IMPRIMÉ. La page 1 d'un
     // dossier de compétences laissait 19,8 mm de vide sous les cartes (5,3 mm sur la version du 25/09), vu par la seule
     // sonde de la critique d'implémentation ; l'émulation d'impression de Playwright place les cartes 2,2 mm plus haut
@@ -4465,6 +4485,34 @@ for (const cas of CAS) {
       `réel · le tokens.css du dossier de marque contre le boilerplate du socle : ${reel.comparees.length} jeton(s) conforme(s), ${reel.ecarts.length} écart(s)`
       + (reel.ecarts.length ? ` (${reel.ecarts.map(e => `${e.jeton} ${e.dossier} ≠ ${e.socle}`).join(' ; ')}) — ÉCART DÉCLARÉ, non bloquant ici : la correction vit chez digit-ai-marketing, D-246 en attente du porteur` : ''));
   }
+}
+
+// TF-2803 (RT du 23/11/2026, Produit-81) — DP6 REFUSE LA BONNE PASTILLE, DIT CE QU'IL NE PEUT PAS MESURER, ET SE TAIT SANS PASTILLE.
+// La table CAS joue la verte et la rouge. Ce bloc dit : combien de pastilles la rouge fait refuser (5 sur 5, de 4 pt, sous la ligne), que la
+// verte n'en refuse aucune alors qu'elle en porte 5, qu'une pastille dont la première ligne ne s'estime pas (texte ancré au milieu sur plusieurs
+// paragraphes) est NON JUGÉE et dite telle — jamais lue comme alignée —, et que la plage citée ne compte pas DP6 quand le document n'a aucune pastille.
+{
+  console.log(String.fromCharCode(10) + 'oracle-document-imprime DP6 (TF-2803) — pastille de liste centrée sur la première ligne de son texte');
+  const jouer = f => {
+    const r = spawnSync(process.execPath, [path.join(ici, 'oracle-document-imprime.mjs'), fx(`document-imprime/${f}`), '--json-only'], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    let j = null; try { j = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+    return { code: r.status, verdict: j?.verdict, f: (j?.findings || []).filter(x => x.regle === 'DP6'), tout: j?.findings || [], nj: j?.non_juge || [] };
+  };
+  const rp = jouer('puces-rouge.pptx'), vp = jouer('puces-verte.pptx'), rd = jouer('puces-rouge.pdf'), vd = jouer('puces-verte.pdf');
+  ligne(rp.f.length === 5 && rp.f.every(x => x.sev === 'majeur' && /4\.0 pt SOUS/.test(x.msg)) && rp.code === 1,
+    `DP6 · PPTX rouge : les 5 pastilles posées 4 pt sous la ligne sont refusées en majeur, chacune pour 4,0 pt (obtenu ${rp.f.length}, exit ${rp.code})`);
+  ligne(vp.f.length === 0 && vp.code === 0 && vp.nj.some(n => /^DP6 : 5 pastille\(s\) de liste vue\(s\), 5 appariée\(s\)/.test(n)),
+    `DP6 · PPTX vert : les 5 pastilles sont vues, appariées et acceptées, la sortie le dit (obtenu ${vp.f.length} constat(s), exit ${vp.code})`);
+  ligne(rd.f.length === 5 && rd.f.every(x => x.sev === 'majeur' && /ligne mesurée/.test(x.msg)) && vd.f.length === 0 && vd.code === 0,
+    `DP6 · PDF : la ligne est mesurée, la rouge refuse 5 pastilles sur 5, la verte aucune (rouge ${rd.f.length}, verte ${vd.f.length})`);
+  ligne(rp.f.every(x => /ligne estimée/.test(x.msg)) && vp.nj.some(n => /ESTIME la première ligne/.test(n)),
+    'DP6 · PPTX : la première ligne est dite ESTIMÉE au constat et au non_juge, jamais présentée comme mesurée');
+  const milieu = jouer('puces-milieu.pptx');
+  ligne(milieu.f.length === 0 && milieu.code === 0 && milieu.nj.some(n => /^DP6 : 1 pastille\(s\).*0 appariée\(s\).*1 sans ligne appariée.*NON JUGÉE/.test(n)),
+    `DP6 · texte ancré au milieu sur plusieurs paragraphes : la première ligne ne s'estime pas, la pastille est NON JUGÉE et dite telle, jamais lue comme alignée (obtenu ${milieu.nj.find(n => /^DP6/.test(n)) || 'rien'})`);
+  const sansPastille = jouer('deck-verte.pptx');
+  ligne(sansPastille.nj.some(n => /^DP6 SANS OBJET/.test(n)) && sansPastille.tout.every(x => !/DP1–DP6/.test(x.msg)),
+    'DP6 · un deck sans pastille dit DP6 sans objet au non_juge, et sa ligne de synthèse ne cite pas DP6');
 }
 
 // TF-2043 (02/11/2026) — LA VALEUR AFFICHÉE ÉGALE SA SOURCE, ET SANS DÉCLARATION L'ORACLE SE TAIT EN LE DISANT.
