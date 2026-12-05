@@ -35,11 +35,11 @@ function sansAttribut(balise, nom) {
 }
 
 /** Lecture par défaut d'une ressource de la boucle locale : pas de redirection suivie, taille bornée. */
-export async function lireRessourceLocale(url, { certificatLocal = false } = {}) {
+export async function lireRessourceLocale(url, { certificatLocal = false, fermer = false } = {}) {
   if (!estHoteLocal(url)) throw new Error('hôte non local : aucun accès réseau vers un tiers');
   const rep = (/^https:/i.test(url) && certificatLocal)
     ? await lirePageServie(url, { certificatLocal: true })
-    : await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
+    : await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15000), ...(fermer ? { headers: { Connection: 'close' } } : {}) });
   if (rep.status >= 300 && rep.status < 400) throw new Error(`redirection non suivie (HTTP ${rep.status})`);
   if (!rep.ok) throw new Error(`HTTP ${rep.status}`);
   const texte = await rep.text();

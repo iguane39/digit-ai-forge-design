@@ -98,10 +98,14 @@ function lireLocal(url, restant, delai, etat) {
  * `certificatLocal` : accepte un certificat auto-signé pour la boucle locale seulement (voir l'en-tête).
  * `etatConnexion` (TF-3070) : chemin d'un état Playwright ; ses cookies qui valent pour l'adresse sont envoyés. Un état illisible lève un refus
  * (ETAT_CONNEXION_ILLISIBLE), jamais une lecture sans session.
+ * `fermer` (TF-3075) : `Connection: close`. Un processus Node qui enchaîne deux `fetch` puis s'arrête par `process.exit` plante sous Windows
+ * (« Assertion failed: !(handle->flags & UV_HANDLE_CLOSING) », exit 127, 7 fois sur 8 mesurées le 05/12/2026, Node 24.16) ; sans connexion
+ * gardée ouverte, 8 sur 8 sortent à 0. Un oracle qui lit une page puis ses ressources avant de conclure par `process.exit` le demande.
  */
-export async function lirePageServie(url, { certificatLocal = false, delai = 15000, etatConnexion = null } = {}) {
+export async function lirePageServie(url, { certificatLocal = false, delai = 15000, etatConnexion = null, fermer = false } = {}) {
   const etat = etatConnexion ? lireEtatConnexion(etatConnexion) : null;
   if (certificatLocal && /^https:/i.test(url)) return lireLocal(url, 5, delai, etat);
   const cookie = etat ? enteteCookie(url, etat) : '';
-  return fetch(url, { signal: AbortSignal.timeout(delai), redirect: 'follow', ...(cookie ? { headers: { Cookie: cookie } } : {}) });
+  const entetes = { ...(cookie ? { Cookie: cookie } : {}), ...(fermer ? { Connection: 'close' } : {}) };
+  return fetch(url, { signal: AbortSignal.timeout(delai), redirect: 'follow', ...(Object.keys(entetes).length ? { headers: entetes } : {}) });
 }

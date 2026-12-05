@@ -55,13 +55,19 @@
 // ni un PASS. Une feuille d'un hôte tiers n'est jamais lue (aucun accès réseau) ; elle est dite au non_juge et ne suspend rien.
 //
 // Contrat : JSON {oracle,domaine,artefact,verdict,findings[],non_juge[]} · exit 0/1/2.
-// Usage : node oracle-bascule.mjs <fichier.html> [--tokens jetons.css] [--dossier-base <dossier>] [--json-only]
+// Usage : node oracle-bascule.mjs <fichier.html|http(s)://…> [--tokens jetons.css] [--dossier-base <dossier>] [--capture] [--accepter-certificat-local] [--etat-connexion <état.json>] [--statut-attendu <code>] [--json-only]
 //   --dossier-base : le dossier de la page d'origine, quand le fichier jugé en est une copie (le lanceur) — les feuilles liées s'y résolvent.
+//   <http(s)://…> : la page SERVIE d'une instance de la boucle locale, lue puis jugée (TF-3075).
+//   --capture : le fichier est une capture dont les scripts sont ôtés ; B-T2 et B-T3 ne se jugent pas sur une page sans aucun script (TF-3075).
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parse as parseHtml, elements, css, cssRulesDeep } from './lib/html.mjs';
 import { feuillesLiees } from './lib/feuilles-liees.mjs';
+import { estHoteLocal, lirePageServie } from './lib/lire-page-servie.mjs';
+import { rendreAutonome, lireRessourceLocale } from './lib/rendre-autonome.mjs';
+import { lireStatutAttendu } from './lib/statut-attendu.mjs';
 import { findColors } from './lib/color.mjs';
 import { plageDeRegles } from './lib/regles-jouees.mjs';
 // TF-2287 — les règles que l'oracle JOUE, déclarées UNE fois ; la plage citée à la sortie en dérive, jamais écrite en dur.
@@ -74,8 +80,15 @@ const args = process.argv.slice(2);
 const valeurDe = nom => (args.includes(nom) ? args[args.indexOf(nom) + 1] : null);
 const tokensArg = valeurDe('--tokens');
 const dossierBase = valeurDe('--dossier-base');
-const file = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--tokens' && args[i - 1] !== '--dossier-base');
+const file = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--tokens' && args[i - 1] !== '--dossier-base' && args[i - 1] !== '--etat-connexion' && args[i - 1] !== '--statut-attendu');
 const jsonOnly = args.includes('--json-only');
+// TF-3075 — la page jugée peut être la page SERVIE (adresse de la boucle locale) ; et --capture déclare que le fichier est une capture
+// dont les scripts ont été ôtés. Voir le paragraphe TF-3075 de l'en-tête.
+const certificatLocal = args.includes('--accepter-certificat-local');
+const capture = args.includes('--capture');
+const etatConnexion = valeurDe('--etat-connexion');
+const STATUT = lireStatutAttendu(args);     // TF-2432 : un écran d'état voulu (404 annoncé) se juge comme un écran
+const EST_URL = !!file && /^https?:\/\//i.test(file);
 
 const NON_JUGE = [
   'contraste AA des deux thèmes — délégué à render_page.py (mesure déjà 2 thèmes), non dupliqué ici',
@@ -101,14 +114,44 @@ function sortir(verdict, code) {
   process.exit(code);
 }
 
-if (!file || !fs.existsSync(file)) sortir('SKIP', 2);
-if (!/\.html?$/i.test(file)) sortir('SKIP', 2);
+if (!file || (!EST_URL && !fs.existsSync(file))) sortir('SKIP', 2);
+if (!EST_URL && !/\.html?$/i.test(file)) sortir('SKIP', 2);
 
-const html = fs.readFileSync(file, 'utf8');
+// TF-3075 (RT-139 de Produit-82, 05/12/2026) — LA PAGE SERVIE SE JOUE, ET UNE CAPTURE SANS SCRIPTS NE SE JUGE PAS SUR SON CÂBLAGE.
+// Une capture dont les scripts avaient été ôtés rendait B-T2 et B-T3 en bloquant : « bascule morte », sur une page dont la bascule marche
+// quand elle est servie. Deux gestes, sans rien relâcher de ce qui doit rester refusé.
+//   1. <fichier> peut être l'adresse de la page SERVIE (http(s) de la boucle locale seulement, jamais un tiers) : elle est lue, ses
+//      scripts et feuilles liés de la même origine sont intégrés (lib/rendre-autonome.mjs), puis jugée comme un fichier. Une bascule sans
+//      écouteur sur la page servie reste refusée en B-T2. Illisible, elle rend SKIP motivé, jamais un PASS.
+//   2. --capture déclare que le fichier est une capture. Seule une page SANS AUCUN script (ni <script>, ni onclick sur le bouton) voit
+//      B-T2 et B-T3 suspendues : elles sont dites non jugées (avertissement et non_juge), jamais un PASS à vide ; B-T1 et B-T4 se jugent
+//      comme avant. Une page qui porte des scripts, même sans écouteur, est jugée en entier : l'option n'y change rien.
+let html;
+let dossierVide = null;     // dossier jetable : une page servie ne résout aucun lien dans un dossier local
+if (EST_URL) {
+  const sauter = (motif) => { NON_JUGE.unshift(`page servie non jugée : ${motif} — rien n'a été jugé, ce n'est pas un PASS`); sortir('SKIP', 2); };
+  if (!estHoteLocal(file)) sauter(`${file} n'est pas une adresse de la boucle locale (localhost, 127.0.0.1, ::1) : aucun accès réseau vers un tiers`);
+  try {
+    const rep = await lirePageServie(file, { certificatLocal, etatConnexion, fermer: true });
+    if (STATUT.erreur) sauter(STATUT.erreur);
+    if (STATUT.code === null ? !rep.ok : rep.status !== STATUT.code) sauter(`${file} répond ${rep.status}${STATUT.code === null ? '' : ` au lieu du ${STATUT.code} annoncé (--statut-attendu)`}`);
+    html = await rep.text();
+  } catch (e) {
+    sauter(`${file} injoignable (${String(e.cause?.code === 'ETAT_CONNEXION_ILLISIBLE' ? e.message : (e.cause?.code || e.message)).slice(0, 160)})`);
+  }
+  dossierVide = fs.mkdtempSync(path.join(os.tmpdir(), 'bascule-servie-'));
+  process.on('exit', () => { try { fs.rmSync(dossierVide, { recursive: true, force: true }); } catch { /* best-effort */ } });
+  const autonome = await rendreAutonome(html, { dossier: dossierVide, origine: file, certificatLocal, lire: u => lireRessourceLocale(u, { certificatLocal, fermer: true }) });
+  html = autonome.html;
+  for (const x of autonome.non_integrees) NON_JUGE.push(`ressource liée de la page servie non intégrée : ${x.ref} (${x.raison})`);
+  NON_JUGE.push(`page servie ${file} : lue telle que l'instance la sert, ses scripts et feuilles de la même origine intégrés (${autonome.integrees.length})`);
+} else {
+  html = fs.readFileSync(file, 'utf8');
+}
 const root = parseHtml(html);
 
 // TF-2811 — le CSS que la page applique : ses blocs <style>, le fichier --tokens, et les feuilles locales qu'elle lie.
-const liees = feuillesLiees(html, root, { dossier: dossierBase ? path.resolve(dossierBase) : path.dirname(path.resolve(file)) });
+const liees = feuillesLiees(html, root, { dossier: dossierVide || (dossierBase ? path.resolve(dossierBase) : path.dirname(path.resolve(file))) });
 const tokensLu = !!tokensArg && fs.existsSync(tokensArg);
 const cssComplet = ((tokensLu ? fs.readFileSync(tokensArg, 'utf8') : '') + '\n' + css(html, root) + '\n' + liees.css).replace(/\/\*[\s\S]*?\*\//g, ' ');
 // Une feuille locale introuvable ou illisible : ce qu'elle porte n'a pas été lu, une ABSENCE ne se prouve donc pas (B-T4).
@@ -191,6 +234,12 @@ for (const s of elements(root, 'script')) {
 const texteScripts = scriptsInline.join('\n');
 const boutonOnclick = bouton && bouton.attrs ? bouton.attrs.onclick || '' : '';
 const texteAnalyse = texteScripts + '\n' + boutonOnclick;
+// TF-3075 — une capture dont les scripts sont ôtés : aucun <script> (inline ou src) et aucun onclick sur le bouton. Le câblage n'y est pas
+// lisible, son absence ne prouve rien (B-T2, B-T3) ; la page servie se joue à part. Une page qui porte un script est jugée en entier.
+const captureSansScripts = capture && elements(root, 'script').length === 0 && !boutonOnclick;
+if (capture && !captureSansScripts) {
+  NON_JUGE.push('--capture sans effet : la page porte au moins un script (ou un onclick sur le bouton), son câblage et sa persistance sont jugés en entier (B-T2, B-T3)');
+}
 if (elements(root, 'script').some(s => s.attrs && Object.prototype.hasOwnProperty.call(s.attrs, 'src'))) {
   NON_JUGE.push('au moins un <script src="…"> détecté : son contenu n\'est pas analysé (câblage éventuellement porté par lui, hors périmètre)');
 }
@@ -362,7 +411,12 @@ const alternatives = ['document\\.documentElement', "document\\.querySelector\\(
 const MUTATION_RE = new RegExp(`(?:${alternatives.join('|')})\\s*\\.\\s*(?:setAttribute\\(\\s*['"]data-theme['"]|dataset\\.theme\\s*=)`, 'i');
 const mutationTrouvee = MUTATION_RE.test(texteAnalyse);
 
-if (bouton) {
+if (bouton && captureSansScripts) {
+  add('avertissement', 'B-T2',
+    'câblage non jugé : capture sans aucun script (--capture), l\'écouteur et la mutation de data-theme ne sont pas lisibles ; ' +
+    'jouer l\'oracle sur la page SERVIE (adresse de la boucle locale, ou --instance du lanceur), où une bascule sans écouteur reste refusée', file);
+  NON_JUGE.push('B-T2 non jugée : capture sans aucun script (--capture, TF-3075) — le câblage de la bascule n\'a pas été vérifié, il n\'est pas non plus refusé');
+} else if (bouton) {
   if (!ecouteurTrouve) {
     add('bloquant', 'B-T2',
       'bouton de bascule présent mais aucun écouteur de clic ne lui est attaché : bascule morte — loi n° 1. ' +
@@ -415,7 +469,13 @@ const CONVENTION_CLE = 'Motifs reconnus pour la clé : un littéral contenant «
   'constante déclarée dans le même script dont la valeur ou le nom le contient. Une clé calculée ' +
   '(concaténation, variable d\'environnement, préfixe injecté) n\'est pas lisible statiquement : ' +
   'la déclarer, ou nommer la constante d\'après le thème.';
-if (!A_ECRITURE && !A_LECTURE && (ecriture.opaque || lecture.opaque)) {
+if (captureSansScripts) {
+  // TF-3075 : la persistance vit dans les scripts, que la capture n'a plus ; B-T2 le dit déjà, B-T3 aussi.
+  add('avertissement', 'B-T3',
+    'persistance non jugée : capture sans aucun script (--capture), aucune lecture ni écriture de localStorage ne peut y figurer ; ' +
+    'à juger sur la page SERVIE', file);
+  NON_JUGE.push('B-T3 non jugée : capture sans aucun script (--capture, TF-3075) — la persistance du thème n\'a pas été vérifiée, elle n\'est pas non plus refusée');
+} else if (!A_ECRITURE && !A_LECTURE && (ecriture.opaque || lecture.opaque)) {
   // La page persiste QUELQUE CHOSE, sous une clé que l'analyse statique ne sait pas
   // rattacher au thème. Refuser serait mentir ; se taire aussi. On le dit, et on dit
   // ce qui rendrait la clé lisible — c'est la convention, énoncée là où elle sert.
@@ -478,7 +538,7 @@ conclure();
 function conclure() {
 F.sort((a, b) => ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[a.sev] - ({ bloquant: 0, majeur: 1, avertissement: 2, info: 3 })[b.sev]);
 const durs = F.filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
-if (!jsonOnly) process.stderr.write(durs.length ? `FAIL — ${durs.length} écart(s) dur(s)\n` : nonMesure ? 'SKIP — NON_MESURE : feuille liée locale non lue\n' : `PASS — ${PLAGE_JOUEE} sans écart\n`);
+if (!jsonOnly) process.stderr.write(durs.length ? `FAIL — ${durs.length} écart(s) dur(s)\n` : nonMesure ? 'SKIP — NON_MESURE : feuille liée locale non lue\n' : captureSansScripts ? 'PASS — B-T1 et B-T4 sans écart ; B-T2 et B-T3 non jugées (capture sans script, TF-3075)\n' : `PASS — ${PLAGE_JOUEE} sans écart\n`);
 if (durs.length) sortir('FAIL', 1);
 if (nonMesure) sortir('SKIP', 2);
 sortir('PASS', 0);

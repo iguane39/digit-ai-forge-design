@@ -898,6 +898,11 @@ const estMobile = estCibleMobile(html, args);
 const SUIT_LES_FEUILLES = ['oracle-motion.mjs', 'oracle-bascule.mjs'];
 const dossierDeLaPage = path.dirname(path.resolve(cible));
 const baseDesFeuilles = ['--dossier-base', dossierDeLaPage];
+// TF-3075 (RT-139 de Produit-82) — avec une instance servie (adresse de la boucle locale), la bascule se juge sur la PAGE SERVIE, plus bas, et le
+// fichier est jugé en capture : un fichier sans aucun script (capture dont les scripts sont ôtés) ne voit plus B-T2 et B-T3 accusées à tort ;
+// un fichier qui porte des scripts reste jugé en entier. Sans instance servie, rien ne change.
+const instancesServies = instances.filter(i => /^https?:\/\//i.test(i) && estHoteLocal(i));
+const optCapture = instancesServies.length ? ['--capture'] : [];
 const feuillesLieesLues = feuillesLiees(html, parseHtml(html), { dossier: dossierDeLaPage }).lues;
 
 const sansObjet = [];
@@ -916,7 +921,7 @@ function passeFichier(fichier, { muet = false } = {}) {
     if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series' || seul === 'effets-controles' || seul === 'navigation-servie') return [];
     const script = `oracle-${seul}.mjs`;
     const avecTokens = ['oracle-tokens.mjs', 'oracle-declencheurs.mjs', 'oracle-surcouche.mjs', 'oracle-perceptibilite.mjs', 'oracle-bascule.mjs'].includes(script);
-    return [lancer(script, [fichier, ...(avecTokens && opt('--tokens') ? ['--tokens', opt('--tokens')] : []), ...(SUIT_LES_FEUILLES.includes(script) ? baseDesFeuilles : [])])];
+    return [lancer(script, [fichier, ...(avecTokens && opt('--tokens') ? ['--tokens', opt('--tokens')] : []), ...(SUIT_LES_FEUILLES.includes(script) ? baseDesFeuilles : []), ...(script === 'oracle-bascule.mjs' ? optCapture : [])])];
   }
   const out = [];
   // TF-2576 : un oracle qui rend SKIP motivé « aucun objet à juger » (page sans mouvement, sans image, sans panneau de création) est un SANS OBJET
@@ -928,7 +933,7 @@ function passeFichier(fichier, { muet = false } = {}) {
   const motion = lancer('oracle-motion.mjs', [fichier, ...baseDesFeuilles]);
   if (!muet && sansObjetDit(motion, /^aucun mouvement dans le document/)) sansObjet.push('oracle-motion : SANS OBJET — aucun mouvement dans le document (ni transition, ni animation, ni token de mouvement) et aucun contrôle pressable');
   else out.push(motion);
-  out.push(lancer('oracle-bascule.mjs', [fichier, ...(opt('--tokens') ? ['--tokens', opt('--tokens')] : []), ...baseDesFeuilles]));
+  out.push(lancer('oracle-bascule.mjs', [fichier, ...(opt('--tokens') ? ['--tokens', opt('--tokens')] : []), ...baseDesFeuilles, ...optCapture]));
   // TF-1980 : un octet de contrôle dans la page ou une feuille de style locale (« \25F7 » lu en octal par un script).
   out.push(lancer('oracle-caracteres-controle.mjs', [fichier]));
   out.push(lancer('oracle-taste.mjs', [fichier]));
@@ -1216,6 +1221,21 @@ if (!seul || seul === 'faits-commerciaux') {
     // TF-3070 : l'instance servie se lit avec la session du lanceur (--etat-connexion) : sans elle, l'oracle recevait la page publique (RT-137, 05/12/2026).
     const r = lancer('oracle-faits-commerciaux.mjs', [i, ...(certificatLocal ? ['--accepter-certificat-local'] : []), ...optStatut, ...(etatConnexion ? ['--etat-connexion', etatConnexion] : [])]);
     if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.findings.find(f => f.regle === 'FC0') || {}).msg || 'non jugé';
+    resultats.push(r);
+  }
+}
+
+// ── TF-3075 · la bascule sombre de chaque instance SERVIE ──
+// La passe du fichier juge la page déposée ; une capture dont les scripts sont ôtés (sans aucun script) y rendait B-T2 et B-T3 en bloquant, pour une
+// bascule qui marche quand elle est servie (RT-139 de Produit-82). Avec une instance de la boucle locale, le fichier est jugé en capture (--capture :
+// B-T2 et B-T3 suspendues SEULEMENT s'il ne porte aucun script, dites non jugées) et la bascule se joue ICI, sur la page telle que l'instance la sert,
+// ses scripts et feuilles de la même origine intégrés. Une bascule sans écouteur sur la page servie reste refusée en B-T2 ; une instance illisible
+// rend SKIP motivé, jamais un PASS.
+if (!seul || seul === 'bascule') {
+  for (const i of instancesServies) {
+    const r = lancer('oracle-bascule.mjs', [i, ...(opt('--tokens') ? ['--tokens', opt('--tokens')] : []), ...(certificatLocal ? ['--accepter-certificat-local'] : []),
+      ...optStatut, ...(etatConnexion ? ['--etat-connexion', etatConnexion] : [])]);
+    if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.non_juge || []).find(n => /^page servie non jugée/.test(n)) || 'non jugé';
     resultats.push(r);
   }
 }
