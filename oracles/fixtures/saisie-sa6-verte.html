@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="fr" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Fixture verte SA6 — des keydown d'autres composants au côté d'un champ de date</title>
+<!-- TF-3063 (Produit-82, RT-128) : une page Journal rendait FAIL SA6. Le motif associait, sur 300 caractères du script intégré, un keydown d'un
+     autre composant (la touche Échap d'une visite guidée, le champ de conversation) au preventDefault d'un clic voisin ; aucun écouteur ne
+     visait le champ de date jugé. Cette page reproduit la forme : la visite guidée écoute Échap sur le document (sans preventDefault), un clic
+     voisin appelle preventDefault, le champ de conversation retient Entrée par son propre écouteur, et un écouteur du document filtre sur
+     la cible de l'événement (le champ de conversation seul). Le champ de date reste atteignable au clavier : SA6 n'a rien à dire. -->
+<style>
+  :root { --fond: #ffffff; --texte: #16181d; }
+  body { font-family: system-ui, sans-serif; background: var(--fond); color: var(--texte); }
+  .aide { color: #4a5160; font-size: .875rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Journal</h1>
+
+  <form id="periode">
+    <p>
+      <label for="depuis">Depuis le</label>
+      <input type="date" id="depuis" name="depuis" value="2026-11-05" max="2026-12-05">
+    </p>
+    <button type="submit">Filtrer</button>
+  </form>
+
+  <section id="visite" hidden>
+    <p>Visite guidée du journal.</p>
+    <a href="#aide" id="lien-aide">Voir l'aide</a>
+    <button type="button" id="fermer-visite">Fermer</button>
+  </section>
+
+  <section id="conversation">
+    <label for="chat">Message</label>
+    <input type="text" id="chat" name="chat" autocomplete="off">
+  </section>
+</main>
+
+<script>
+  // Visite guidée : Échap la ferme. Aucun preventDefault, et rien ne vise le champ de date.
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') document.getElementById('visite').hidden = true;
+  });
+  // Un clic voisin retient le lien : son preventDefault n'est pas celui d'un keydown.
+  document.getElementById('lien-aide').addEventListener('click', function (ev) {
+    ev.preventDefault();
+    document.getElementById('visite').hidden = false;
+  });
+  // Le champ de conversation garde Entrée pour lui (son propre écouteur, sa propre cible).
+  document.getElementById('chat').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); document.getElementById('chat').value = ''; }
+  });
+  // Un écouteur du document qui filtre sur la cible de l'événement : le champ de conversation seul.
+  document.addEventListener('keydown', function (ev) {
+    if (!ev.target.closest('#conversation')) return;
+    if (ev.key === 'ArrowUp') ev.preventDefault();
+  });
+  // Geste global d'ouverture du sélecteur de date.
+  document.addEventListener('click', function (ev) {
+    var champ = ev.target.closest ? ev.target.closest('input[type="date"]') : null;
+    if (!champ) return;
+    if (champ.disabled || champ.readOnly) return;
+    try { champ.showPicker(); } catch (e) { /* navigateur qui refuse le geste : silence, la saisie clavier reste */ }
+  });
+</script>
+</body>
+</html>

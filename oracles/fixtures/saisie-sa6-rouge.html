@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Fixture rouge SA6 — un keydown qui confisque la frappe d'un champ de date</title>
+<!-- TF-3063 : le vrai positif que la correction garde. La même page que saisie-sa6-verte.html, plus un écouteur posé sur CHAQUE champ de date
+     par une boucle (forEach sur querySelectorAll) qui appelle preventDefault() : la frappe y est confisquée. SA6 relie l'écouteur au champ par la
+     boucle et refuse la page. Les écouteurs des autres composants restent hors de cause. -->
+<style>
+  :root { --fond: #ffffff; --texte: #16181d; }
+  body { font-family: system-ui, sans-serif; background: var(--fond); color: var(--texte); }
+  .aide { color: #4a5160; font-size: .875rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Journal</h1>
+
+  <form id="periode">
+    <p>
+      <label for="depuis">Depuis le</label>
+      <input type="date" id="depuis" name="depuis" value="2026-11-05" max="2026-12-05">
+    </p>
+    <button type="submit">Filtrer</button>
+  </form>
+
+  <section id="visite" hidden>
+    <p>Visite guidée du journal.</p>
+    <a href="#aide" id="lien-aide">Voir l'aide</a>
+    <button type="button" id="fermer-visite">Fermer</button>
+  </section>
+
+  <section id="conversation">
+    <label for="chat">Message</label>
+    <input type="text" id="chat" name="chat" autocomplete="off">
+  </section>
+</main>
+
+<script>
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') document.getElementById('visite').hidden = true;
+  });
+  document.getElementById('lien-aide').addEventListener('click', function (ev) {
+    ev.preventDefault();
+    document.getElementById('visite').hidden = false;
+  });
+  document.getElementById('chat').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); document.getElementById('chat').value = ''; }
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (!ev.target.closest('#conversation')) return;
+    if (ev.key === 'ArrowUp') ev.preventDefault();
+  });
+  // Le défaut : « pour éviter les saisies libres », la frappe est confisquée sur chaque champ de date.
+  var champsDate = document.querySelectorAll('input[type="date"]');
+  champsDate.forEach(function (c) {
+    c.addEventListener('keydown', function (ev) { ev.preventDefault(); });
+  });
+  document.addEventListener('click', function (ev) {
+    var champ = ev.target.closest ? ev.target.closest('input[type="date"]') : null;
+    if (!champ) return;
+    if (champ.disabled || champ.readOnly) return;
+    try { champ.showPicker(); } catch (e) { /* navigateur qui refuse le geste : silence, la saisie clavier reste */ }
+  });
+</script>
+</body>
+</html>

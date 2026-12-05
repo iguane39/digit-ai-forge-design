@@ -634,6 +634,27 @@ const CAS = [
     rouge: [fx('saisie-runtime-rouge.html')],
   },
   {
+    // TF-3049 (Produit-82, RT-126, 05/12/2026) : « à partir de notes », l'exemple d'aide d'un champ de texte libre sans date, rendait FAIL à SA4
+    // (borne basse non câblée). La borne basse ne se cherche plus que sur un champ de date, d'heure ou de nombre, ou quand l'aide cite une date ou
+    // un nombre. La verte porte un texte libre, une zone de texte et une date dont la borne basse citée est câblée (min) : PASS, où le code d'avant
+    // rendait 2 SA4 ; la rouge est la même page sans le min de la date et avec « au minimum 3 caractères » : les deux promesses restent refusées.
+    oracle: 'oracle-saisie.mjs',
+    regles: ['SA4'],
+    verte: [fx('saisie-sa4-verte.html')],
+    rouge: [fx('saisie-sa4-rouge.html')],
+  },
+  {
+    // TF-3063 (Produit-82, RT-128, 05/12/2026) : SA6 accusait un keydown sans lien avec le champ jugé : le motif associait, sur 300 caractères, le
+    // keydown d'un autre composant (Échap d'une visite guidée, champ de conversation) au preventDefault d'un clic voisin. L'accusation exige maintenant
+    // le preventDefault DANS l'appel de l'écouteur, et un écouteur dont la cible atteint un champ de date. La verte reproduit la page Journal (visite
+    // guidée, clic voisin, champ de conversation, écouteur du document filtré sur sa cible) ; la rouge y ajoute un keydown qui confisque la frappe de
+    // chaque champ de date par une boucle forEach sur querySelectorAll : le vrai positif reste refusé.
+    oracle: 'oracle-saisie.mjs',
+    regles: ['SA6'],
+    verte: [fx('saisie-sa6-verte.html')],
+    rouge: [fx('saisie-sa6-rouge.html')],
+  },
+  {
     // TF-1343, mesuré le 23/09/2026 sur un champ « Suffixe du coffre » : le motif
     // [A-Za-z0-9]+(\-[A-Za-z0-9]+)* échappe un tiret HORS d'une classe de caractères — refusé
     // par new RegExp(p, 'v') (SyntaxError). Rejoué dans Chromium 148 : « --!!-- » et « a b »
@@ -1102,6 +1123,18 @@ const CAS = [
     regles: ['DP4'],
     verte: [fx('document-imprime/programme-lignes-fusionnees-verte.pdf')],
     rouge: [fx('document-imprime/colonnes-texte-rouge.pdf')],
+  },
+  {
+    // TF-3052 (retour du 05/12/2026, récidive de TF-1056 à TF-1061) — UNE CARTE DE PLEINE LARGEUR N'EST LA COLONNE D'AUCUNE. Deux fiches du même format
+    // (24/11 et 05/12/2026) rendaient DP4 à 42,8 et 25,0 mm sans vide réel : un panneau latéral, deux colonnes de cartes et, en bas, une carte de la
+    // largeur de la zone principale (moins de 60 % de la page, le panneau la resserrant). L'ancien code la rangeait dans la colonne de gauche, qui
+    // absorbait celle de droite et finissait sous le panneau. La verte reproduit la forme (pieds égaux, 25,4 mm rendus par le code d'avant) ; la rouge
+    // garde le vrai positif : une carte de moins à droite, 32,5 mm d'écart réel entre les deux colonnes, la carte de pleine largeur toujours là.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP4'],
+    verte: [fx('document-imprime/colonnes-pleine-largeur-verte.pdf')],
+    rouge: [fx('document-imprime/colonnes-pleine-largeur-rouge.pdf')],
   },
   {
     // TF-2978 (décision R-58 du 01/12/2026) — UNE BORDURE EN TIRETS N'EST PAS UN APLAT. Sur une carte à fond #EFFDFB, bord de 2 px en tirets #0C7369
@@ -5096,6 +5129,16 @@ if (!OUTILLAGE_DOCUMENT.ok) {
     ligne(de(jouerDP('document-imprime/colonnes-texte-rouge.pdf').json, 'DP4').length === 1 && de(jouerDP('document-imprime/colonnes-tableau-rouge.pdf').json, 'DP4').length === 1,
       'DP4 sens rouge (TF-2892, 3e passe) · les vrais positifs en texte et en cartes+tableau restent refusés : aucun de leurs blocs ne traverse la gouttière');
 
+    // TF-3052 — un bloc à cheval sur deux colonnes n'est la colonne d'aucune : écarté du calcul, et dit au non_juge
+    const pleine = jouerDP('document-imprime/colonnes-pleine-largeur-verte.pdf');
+    ligne(pleine.code === 0 && de(pleine.json, 'DP4').length === 0 && pleine.json.non_juge.some(n => /^DP4 : 1 bloc\(s\) à cheval sur deux colonnes .* écarté\(s\) du calcul des pieds de colonnes, jamais en silence/.test(n)),
+      `DP4 sens vert (TF-3052) · panneau latéral, deux colonnes de cartes aux pieds égaux et une carte de pleine largeur en bas : PASS, la carte à cheval est écartée et le non_juge le compte (obtenu ${pleine.json.verdict}, DP4 ×${de(pleine.json, 'DP4').length}) ; le code d'avant y rendait 25,4 mm`);
+    const pleineR = jouerDP('document-imprime/colonnes-pleine-largeur-rouge.pdf');
+    ligne(pleineR.code === 1 && de(pleineR.json, 'DP4').length === 2 && de(pleineR.json, 'DP4').every(f => /32\.5 mm d'écart/.test(f.msg)),
+      `DP4 sens rouge (TF-3052) · la même page avec une carte de moins à droite reste refusée à 32,5 mm, le pied du panneau et celui de la colonne de gauche face à la colonne de droite : la carte de pleine largeur ne masque pas un vrai écart (obtenu DP4 ×${de(pleineR.json, 'DP4').length} : ${de(pleineR.json, 'DP4').map(f => f.msg.slice(-24)).join(' | ')})`);
+    ligne(pleine.json.non_juge.some(n => /DP4 écarte de ses colonnes le bloc à cheval sur deux colonnes/.test(n) && /un vrai déséquilibre porté par un seul bloc à cheval ne serait pas vu/.test(n)),
+      'DP4 · le non_juge dit qu\'un bloc à cheval est écarté, et la limite qui en découle');
+
     // TF-2978 (décision R-58 du 01/12/2026) — une bordure en tirets est un contour, pas un aplat. Chromium la dessine en centaines de
     // petits polygones remplis, réunis en un tracé par côté dont la boîte, sur une carte à coins arrondis, est celle de la carte : DP2 lisait
     // le texte #0C7369 sur sa propre bordure #0C7369 (1,00:1), et DP1 lisait les côtés étroits d'une carte à coins droits comme des bandeaux.
@@ -6541,6 +6584,84 @@ const jouerNode = (script, argv, options = {}) => {
     const aSeul = jouerNode('run-oracles-design.mjs', [rouge, '--oracle', 'charte-application', '--charte', charte, '--contrat-runner']);
     ligne(aSeul.code === 1 && aSeul.json?.oracle === 'oracle-charte-application' && aSeul.json?.verdict === 'FAIL',
       `agrégat · --oracle charte-application joue ce seul juge avec ses options (obtenu ${aSeul.json?.oracle} ${aSeul.json?.verdict}, exit ${aSeul.code})`);
+  } finally {
+    fs.rmSync(dossierEssai, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// ── TF-3049 · SA4 : la borne basse ne se cherche pas dans l'exemple d'aide d'un texte libre ; TF-3063 · SA6 : le keydown se relie au champ jugé ──
+{
+  console.log(String.fromCharCode(10) + 'oracle-saisie SA4 (TF-3049) et SA6 (TF-3063) — une promesse se lit sur son champ, un keydown sur sa cible');
+  const dossierEssai = fs.mkdtempSync(path.join(os.tmpdir(), 'saisie-sa-essai-'));
+  try {
+    const regles = (r) => (r.json?.findings || []).filter(f => f.regle !== '—').map(f => `${f.sev}:${f.regle}`).join(' ');
+    // une page minimale : un champ de date proposé, borné, avec son geste global ; `corps` ajoute des champs, `script` du JS
+    const jouerPage = (nom, corps, script) => {
+      const f = path.join(dossierEssai, nom);
+      fs.writeFileSync(f, `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>essai</title></head><body><main>`
+        + `<label for="depuis">Depuis le</label><input type="date" id="depuis" name="depuis" value="2026-11-05" min="2026-01-01" max="2026-12-05">${corps}</main>`
+        + `<script>document.addEventListener('click', function (ev) { var champ = ev.target.closest ? ev.target.closest('input[type="date"]') : null; if (!champ) return; if (champ.disabled || champ.readOnly) return; try { champ.showPicker(); } catch (e) { } });${script}</script></body></html>`, 'utf8');
+      return jouerNode('oracle-saisie.mjs', [f]);
+    };
+    const sa = (r, regle) => (r.json?.findings || []).filter(f => f.regle === regle && f.sev !== 'info');
+
+    // SA4 — la borne basse suit le type du champ ou la citation d'une date ou d'un nombre
+    const libre = jouerPage('sa4-libre.html', '<label for="n">Note</label><input type="text" id="n" name="note" autocomplete="off" aria-describedby="a"><small id="a">Un résumé à partir de notes.</small>', '');
+    ligne(libre.code === 0 && sa(libre, 'SA4').length === 0,
+      `SA4 sens vert (TF-3049) · « à partir de notes » dans l'aide d'un texte libre : aucune borne basse promise (obtenu ${libre.json?.verdict}, ${regles(libre) || 'aucun écart'})`);
+    const nombre = jouerPage('sa4-nombre.html', '<label for="q">Quantité</label><input type="number" id="q" name="quantite" min="1" max="9" autocomplete="off" aria-describedby="a"><small id="a">Au minimum 3 lots.</small>', '');
+    ligne(nombre.code === 0 && sa(nombre, 'SA4').length === 0,
+      `SA4 sens vert · un champ de nombre dont l'aide promet un minimum et qui porte son min : tenu, PASS (obtenu ${nombre.json?.verdict})`);
+    const nombreR = jouerPage('sa4-nombre-rouge.html', '<label for="q">Quantité</label><input type="number" id="q" name="quantite" max="9" autocomplete="off" aria-describedby="a"><small id="a">Au minimum 3 lots.</small>', '');
+    ligne(nombreR.code === 1 && sa(nombreR, 'SA4').length === 1 && /borne basse/.test(sa(nombreR, 'SA4')[0].msg),
+      `SA4 sens rouge (TF-3049) · le même champ de nombre sans min : la borne basse promise n'est pas câblée, FAIL (obtenu ${nombreR.json?.verdict}, ${regles(nombreR)})`);
+    const texteChiffre = jouerPage('sa4-texte-chiffre.html', '<label for="n">Note</label><input type="text" id="n" name="note" autocomplete="off" aria-describedby="a"><small id="a">Au minimum 12 caractères.</small>', '');
+    ligne(texteChiffre.code === 1 && sa(texteChiffre, 'SA4').length === 1,
+      `SA4 sens rouge · un texte libre dont l'aide cite un nombre dans la suite de l'expression (« au minimum 12 caractères ») reste jugé : un nombre est une borne (obtenu ${texteChiffre.json?.verdict})`);
+    const mois = jouerPage('sa4-mois.html', '<label for="n">Note</label><input type="text" id="n" name="note" autocomplete="off" aria-describedby="a"><small id="a">Notes reçues à partir de janvier.</small>', '');
+    ligne(mois.code === 1 && sa(mois, 'SA4').length === 1,
+      `SA4 sens rouge · une aide qui cite un mois (« à partir de janvier ») cite une date : jugée (obtenu ${mois.json?.verdict})`);
+    const phrase = jouerPage('sa4-phrase.html', '<label for="n">Note</label><input type="text" id="n" name="note" autocomplete="off" aria-describedby="a"><small id="a">Rédigé à partir de notes. Longueur maximale : 120 caractères.</small>', '');
+    ligne(phrase.code === 0 && sa(phrase, 'SA4').length === 0,
+      `SA4 sens vert · un nombre dans la PHRASE SUIVANTE de l'aide n'est pas la suite de l'expression : « à partir de notes. » reste sans borne (obtenu ${phrase.json?.verdict})`);
+
+    // SA6 — le preventDefault doit être dans l'écouteur keydown, et l'écouteur doit atteindre le champ de date
+    const clicVoisin = jouerPage('sa6-clic-voisin.html', '<a id="aide" href="#">Aide</a>',
+      `document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { fermer(); } });\ndocument.getElementById('aide').addEventListener('click', function (ev) { ev.preventDefault(); ouvrir(); });`);
+    ligne(clicVoisin.code === 0 && sa(clicVoisin, 'SA6').length === 0,
+      `SA6 sens vert (TF-3063) · un keydown sans preventDefault suivi d'un clic dont le preventDefault tombe dans les 300 caractères : plus d'accusation (obtenu ${clicVoisin.json?.verdict}, ${regles(clicVoisin)})`);
+    const autreChamp = jouerPage('sa6-autre-champ.html', '<input type="text" id="chat" name="chat" autocomplete="off">',
+      `document.getElementById('chat').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ev.preventDefault(); });`);
+    ligne(autreChamp.code === 0 && sa(autreChamp, 'SA6').length === 0,
+      `SA6 sens vert · le keydown du champ de conversation retient Entrée sur SON champ : le champ de date n'est pas visé (obtenu ${autreChamp.json?.verdict})`);
+    const alias = jouerPage('sa6-alias.html', '<input type="text" id="chat" name="chat" autocomplete="off">',
+      `var zone = document.querySelector('#chat');\nzone.addEventListener('keydown', function (ev) { ev.preventDefault(); });`);
+    ligne(alias.code === 0 && sa(alias, 'SA6').length === 0,
+      `SA6 sens vert · la cible passe par une variable (« var zone = document.querySelector('#chat') ») : elle est suivie jusqu'au champ de conversation (obtenu ${alias.json?.verdict})`);
+    const globalFiltre = jouerPage('sa6-global-filtre.html', '<input type="text" id="chat" name="chat" autocomplete="off">',
+      `document.addEventListener('keydown', function (ev) { if (!ev.target.closest('#chat')) return; ev.preventDefault(); });`);
+    ligne(globalFiltre.code === 0 && sa(globalFiltre, 'SA6').length === 0,
+      `SA6 sens vert · un écouteur du document filtré sur la cible de l'événement (le champ de conversation) ne vise pas le champ de date (obtenu ${globalFiltre.json?.verdict})`);
+    const globalNu = jouerPage('sa6-global-nu.html', '',
+      `document.addEventListener('keydown', function (ev) { ev.preventDefault(); });`);
+    ligne(globalNu.code === 1 && sa(globalNu, 'SA6').length === 1 && /sur « document »/.test(sa(globalNu, 'SA6')[0].msg),
+      `SA6 sens rouge · un écouteur du document sans filtre sur la cible confisque la frappe du champ de date : refusé (obtenu ${globalNu.json?.verdict}, ${regles(globalNu)})`);
+    const globalSurDate = jouerPage('sa6-global-date.html', '',
+      `document.addEventListener('keydown', function (ev) { if (ev.target.matches('input[type="date"]')) ev.preventDefault(); });`);
+    ligne(globalSurDate.code === 1 && sa(globalSurDate, 'SA6').length === 1,
+      `SA6 sens rouge · un écouteur du document filtré SUR le champ de date reste refusé : le filtre nomme le champ jugé (obtenu ${globalSurDate.json?.verdict})`);
+    const parId = jouerPage('sa6-par-id.html', '',
+      `document.getElementById('depuis').addEventListener('keydown', (ev) => { ev.preventDefault(); });`);
+    ligne(parId.code === 1 && sa(parId, 'SA6').length === 1 && /sur « document\.getElementById\('depuis'\) »/.test(sa(parId, 'SA6')[0].msg),
+      `SA6 sens rouge · le keydown posé par getElementById sur le champ de date lui-même : refusé, la cible est nommée (obtenu ${parId.json?.verdict})`);
+    const parForme = jouerPage('sa6-par-ancetre.html', '',
+      `var f = document.querySelector('main');\nf.addEventListener('keydown', function (ev) { ev.preventDefault(); });`);
+    ligne(parForme.code === 1 && sa(parForme, 'SA6').length === 1,
+      `SA6 sens rouge · le keydown d'un conteneur du champ de date, sans filtre sur la cible : refusé, la frappe remonte jusqu'à lui (obtenu ${parForme.json?.verdict})`);
+    const inconnue = jouerPage('sa6-inconnue.html', '',
+      `function brancher(el) { el.addEventListener('keydown', function (ev) { ev.preventDefault(); }); }`);
+    ligne(inconnue.code === 0 && sa(inconnue, 'SA6').length === 1 && sa(inconnue, 'SA6')[0].sev === 'avertissement' && /ne se détermine pas/.test(sa(inconnue, 'SA6')[0].msg),
+      `SA6 · une cible qu'aucune lecture du fichier ne détermine (paramètre d'une fonction) est un AVERTISSEMENT, jamais un FAIL ni un silence (obtenu ${inconnue.json?.verdict}, ${regles(inconnue)})`);
   } finally {
     fs.rmSync(dossierEssai, { recursive: true, force: true, maxRetries: 5 });
   }
