@@ -1,0 +1,10 @@
+/* TF-2889 — le dossier de marque tel qu'il a été écrit le 11/09/2026 (D-4) : Roboto en première famille des titres, DM Sans en première
+   famille du corps, sur les jetons du socle et sur les jetons propres au dossier. Le socle les a retirés depuis le 23/09/2026 (D-5 (a)). */
+:root {
+  --head: "Roboto", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sans: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --police-titre: "Roboto", system-ui, sans-serif;
+  --police-corps: "DM Sans", system-ui, sans-serif;
+  --police-mono: "JetBrains Mono", ui-monospace, monospace;
+}

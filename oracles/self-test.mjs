@@ -4430,6 +4430,43 @@ for (const cas of CAS) {
   }
 }
 
+// TF-2889 (RT-58 du 26/11/2026, Produit-82) — LES POLICES DU DOSSIER DE MARQUE SE COMPARENT AUX RÈGLES C1-C2 DU SOCLE.
+// Une direction Digit-AI a été construite sur le tokens.css du dossier de marque (11/09/2026, Roboto et DM Sans) alors que le socle dit
+// Montserrat et Inter depuis le 23/09/2026 (D-5 (a)) ; la critique rendait PASS sur la charte périmée. La comparaison jeton à jeton
+// (lib/polices-marque.mjs) a ses deux sens sur fixtures. La comparaison au dossier de marque RÉEL se joue aussi, en lecture seule : son
+// écart est DIT, sans faire échouer la recette, parce que la correction vit chez le produit digit-ai-marketing (aucun mandat d'écriture,
+// D-246 en attente du porteur) — un écart déclaré, jamais une assertion assouplie.
+{
+  console.log(String.fromCharCode(10) + 'polices du dossier de marque contre C1-C2 du socle (TF-2889)');
+  const { comparerPolicesDeMarque, cssDe } = await import('./lib/polices-marque.mjs');
+  const lire = f => fs.readFileSync(f, 'utf8');
+  const socle = lire(fx('polices-socle.css'));
+  const vert = comparerPolicesDeMarque(lire(fx('polices-marque-verte.css')), socle);
+  ligne(vert.ecarts.length === 0 && vert.comparees.length === 4,
+    `sens vert · Montserrat et Inter en premières familles, Roboto et DM Sans en replis : aucun écart sur 4 jetons (obtenu ${vert.ecarts.length} écart(s), ${vert.comparees.length} comparé(s))`);
+  const rouge = comparerPolicesDeMarque(lire(fx('polices-marque-rouge.css')), socle);
+  const lus = rouge.ecarts.map(e => `${e.jeton}:${e.dossier}→${e.socle}`).sort().join(' ');
+  ligne(lus === '--head:Roboto→Montserrat --police-corps:DM Sans→Inter --police-titre:Roboto→Montserrat --sans:DM Sans→Inter' && rouge.comparees.length === 0,
+    `sens rouge · le dossier du 11/09 (Roboto, DM Sans en premières familles) : 4 écarts, un par jeton, pour la bonne raison (obtenu ${lus})`);
+  const sansJetons = comparerPolicesDeMarque(':root { --accent: #2563EB; }', socle);
+  ligne(sansJetons.ecarts.length === 0 && sansJetons.comparees.length === 0 && sansJetons.non_comparables.length === 2,
+    'sens indéterminé · un dossier sans jeton de police n\'est ni conforme ni en écart : 2 rôles dits non comparables, jamais « vert »');
+  ligne(cssDe('<html><head><style>:root { --head: "Montserrat"; }</style></head></html>').includes('Montserrat') && cssDe(':root { --head: "Inter"; }').includes('Inter'),
+    'lecture · le CSS d\'une page se lit dans ses blocs <style>, celui d\'une feuille telle quelle');
+  const racine = process.env.FORGE_ROOT || path.resolve(ici, '..', '..');
+  const dossierMarque = path.join(racine, 'digit-ai-marketing', 'donnees', 'marque', 'tokens.css');
+  const boilerplate = path.join(racine, 'digit-ai-forge-agents', '.claude', 'skills', 'digit-ai-page-html', 'assets', 'boilerplate.html');
+  const absents = [dossierMarque, boilerplate].filter(f => !fs.existsSync(f));
+  if (absents.length) {
+    ligne(true, `réel · NON_MESURE : ${absents.length} fichier(s) du parc absent(s) de ce poste (${absents.map(f => path.basename(f)).join(', ')}) — la comparaison au dossier de marque réel n'a pas eu lieu`);
+  } else {
+    const reel = comparerPolicesDeMarque(lire(dossierMarque), cssDe(lire(boilerplate)));
+    ligne(reel.ecarts.length + reel.comparees.length > 0,
+      `réel · le tokens.css du dossier de marque contre le boilerplate du socle : ${reel.comparees.length} jeton(s) conforme(s), ${reel.ecarts.length} écart(s)`
+      + (reel.ecarts.length ? ` (${reel.ecarts.map(e => `${e.jeton} ${e.dossier} ≠ ${e.socle}`).join(' ; ')}) — ÉCART DÉCLARÉ, non bloquant ici : la correction vit chez digit-ai-marketing, D-246 en attente du porteur` : ''));
+  }
+}
+
 // TF-2043 (02/11/2026) — LA VALEUR AFFICHÉE ÉGALE SA SOURCE, ET SANS DÉCLARATION L'ORACLE SE TAIT EN LE DISANT.
 // Le cas de la table ci-dessus joue la verte et la rouge. Ce bloc joue ce que la table ne sait pas dire :
 // la déclaration absente ou vide rend SKIP exit 2 (jamais PASS), la déclaration voisine de la page est

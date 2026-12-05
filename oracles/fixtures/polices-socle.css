@@ -1,0 +1,6 @@
+/* TF-2889 — le socle tel que digit-ai-page-html le pose : Montserrat en première famille des titres (C1), Inter en première famille du corps (C2). */
+:root {
+  --head: "Montserrat", "Roboto", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sans: "Inter", "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Consolas", monospace;
+}

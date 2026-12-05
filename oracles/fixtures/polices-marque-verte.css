@@ -1,0 +1,9 @@
+/* TF-2889 — un dossier de marque à jour du socle : Montserrat et Inter en premières familles, Roboto et DM Sans en replis licites. */
+:root {
+  --head: "Montserrat", "Roboto", system-ui, sans-serif;
+  --sans: "Inter", "DM Sans", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --police-titre: "Montserrat", "Roboto", system-ui, sans-serif;
+  --police-corps: "Inter", "DM Sans", system-ui, sans-serif;
+  --police-mono: "JetBrains Mono", ui-monospace, monospace;
+}
