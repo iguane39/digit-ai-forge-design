@@ -16,7 +16,7 @@
 //
 // Contrat : JSON sur stdout, exit 0 = PASS, 1 = FAIL, 2 = indéterminé.
 // Usage :
-//   node run-oracles-design.mjs <fichier.html> [--mobile] [--tokens t.css] [--json-only] [--rendu] [--largeur-unique <px>]
+//   node run-oracles-design.mjs <fichier.html> [--mobile] [--tokens t.css] [--json-only] [--rendu] [--largeur-unique <px>] [--rejuger]   (TF-3000 : --rejuger force le rejugement complet)
 //   node run-oracles-design.mjs <deck.pptx|livret.pdf> [--seuil-mm 10] [--pages-libres 1,4]   (TF-2386 : oracle-document-imprime seul)
 //   node run-oracles-design.mjs <page.html|url> --fidele-a <maquette.html[#ecran]> [--admettre-ecart "<genre>=<motif>"] [--largeurs-fidelite 1440,390]   (TF-2890)
 //   node run-oracles-design.mjs --corpus <dossier-corpus>
@@ -106,6 +106,14 @@
 // SANS OBJET à voix haute. Le fait : un badge d'état « Mise en service 0/3 » a vécu 7 jours comme entrée du volet de navigation d'une page reprise d'une
 // maquette qui le plaçait dans l'inspecteur ; render_page, oracle-exploitabilite et la comparaison des 6 écrans à la maquette étaient au vert.
 //
+// TF-3000 — des contrôles d'écran INCRÉMENTAUX. Une page dont l'EMPREINTE n'a pas bougé depuis son dernier verdict ne se rejuge pas : son PASS
+// est repris, et le rapport dit « verdict repris du <date> (empreinte inchangée) ». L'empreinte réunit le contenu de la page, les feuilles et
+// scripts locaux qu'elle charge (et la page servie de chaque --instance avec ses ressources de même origine), les fichiers que les options
+// désignent, la version des oracles (le CONTENU de oracles/, corpus/, skills/ et scripts/, pas le seul commit : un arbre modifié change l'empreinte) et les
+// options de la commande (lib/verdict-repris.mjs). Seul un PASS se reprend : un FAIL ou un SKIP efface la reprise et ne se reprend jamais.
+// `--rejuger` force le rejugement complet. Le cache est un dossier du poste (FORGE_DESIGN_CACHE : un dossier, ou `off` ; par défaut
+// forge-design-verdicts sous le dossier temporaire), jamais le dépôt du produit. Le mode --site passe --rejuger aux pages et reprend page par page.
+//
 // TF-2818 — chaque verdict porte `version_oracles` : le sha (10 caractères) du commit du dépôt de la forge qui l'a rendu, `modifie` (le dossier
 // oracles/ diffère de ce commit), la date du commit. Hors dépôt git (copie installée) le sha est null et la source le dit. `--comparer-a <verdict.json>`
 // joint `comparaison` au verdict : les juges dont le verdict a bougé depuis le précédent (PASS → SANS OBJET compris), et si les oracles ont changé entre
@@ -163,6 +171,7 @@ import { parse as parseHtml } from './lib/html.mjs';
 import { feuillesLiees } from './lib/feuilles-liees.mjs';
 import { versionDesOracles, comparerVerdicts } from './lib/version-oracles.mjs';
 import { prendrePlace, direFile, ORACLES_NAVIGATEUR } from './lib/file-lanceurs.mjs';
+import { dossierDuCache, empreinteDuJugement, identiteDePage, lireEntree, ecrireEntree, sortieReprise, composantsChanges } from './lib/verdict-repris.mjs';
 
 const args = process.argv.slice(2);
 // TF-2901 : les options à valeur du mode --site et de la comparaison à la composition ; leur valeur n'est pas la cible.
@@ -247,9 +256,14 @@ let socleExempte = null;
 let autonomieDite = null;
 // TF-2901 : le relevé d'un site servi (mode --site), dit au rapport quand il a eu lieu.
 let siteDit = null;
+// TF-3000 : le jeu du cache de verdicts de CETTE page (dossier, identité, empreinte) et ce qu'il a dit (rejugée parce que…, cache écarté).
+let cacheJeu = null;
+let cacheDit = null;
+const jourHeure = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString('sv-SE').slice(0, 16); };
 
 function sortir(verdict, resultats, nonJuge, code) {
   const version = versionDesOracles(RACINE);
+  if (cacheDit) nonJuge = [...nonJuge, ...cacheDit.non_juge];
   // TF-1241 — la forme d'ENTRÉE du lanceur général, pour un seul juge. Le verdict et le code sont
   // ceux du juge APRÈS imputation au socle ; les constats mis au compte du socle ne sont pas
   // effacés, ils partent dans `socle_exempte`, et le non_juge dit pourquoi.
@@ -283,7 +297,10 @@ function sortir(verdict, resultats, nonJuge, code) {
     // TF-2050 : le total des faits commerciaux « à faire confirmer », pour que l'agrégat le porte lui-même.
     a_faire_confirmer: resultats.reduce((n, r) => n + (r.a_confirmer || 0), 0),
     ...(socleExempte ? { socle_exempte: socleExempte } : {}),
+    ...(cacheJeu ? { empreinte_jugement: { sha: cacheJeu.empreinte, composants: cacheJeu.composants } } : {}),
   };
+  // TF-3000 : le dernier verdict de la page s'écrit AVANT la comparaison et l'affichage ; un PASS se reprendra, tout autre verdict efface la reprise.
+  if (cacheJeu) ecrireEntree(cacheJeu.dossier, cacheJeu.identite, { verdict, empreinte: cacheJeu.empreinte, composants: cacheJeu.composants, sortie, cible });
   // TF-2818 : --comparer-a <verdict.json> joint la comparaison au verdict précédent (oracles changés, juges dont le verdict a bougé).
   const precedent = opt('--comparer-a');
   if (precedent) {
@@ -690,7 +707,7 @@ if (args.includes('--site')) {
   const dossierSite = fs.mkdtempSync(path.join(os.tmpdir(), `forge-design-site-${process.pid}-`));
   const moi = fileURLToPath(import.meta.url);
   // Les options qui valent pour chaque page : celles que le point d'entrée comprend déjà, passées telles quelles.
-  const OPTIONS_SEULES = ['--rendu', '--mobile', '--maquette', '--etats-visibilite', '--fluidite', '--accepter-certificat-local'];
+  const OPTIONS_SEULES = ['--rendu', '--mobile', '--maquette', '--etats-visibilite', '--fluidite', '--accepter-certificat-local', '--rejuger'];
   const OPTIONS_VALEUR = ['--tokens', '--type-page', '--etat-connexion', '--valeurs-derivees', '--racine', '--visibilite-selecteur', '--classes-libres', '--dispense-charte', '--largeur-unique'];
   const OPTIONS_REPETEES = ['--composition', '--charte', '--dispenser-charte', '--admettre-entree'];
   const passe = [
@@ -713,7 +730,7 @@ if (args.includes('--site')) {
       // TF-2957 : la page est jugée par un point d'entrée imbriqué, dont chaque enfant est déjà borné ; la borne de la page est celle de
       // quatre enfants, pour qu'elle ne coupe jamais un jugement qui avance (un rendu clair, un rendu sombre, a11y, les oracles).
       const r = lancerBorne(process.execPath, [moi, fichier, ...passe, ...(sansInstanceSite ? ['--origine', releve.origine] : ['--instance', page.finale]), '--json-only'],
-        { delaiS: delaiBorne() * 4, env: { ...process.env, PYTHONUTF8: '1' } });
+        { delaiS: delaiBorne() * 4, env: { ...process.env, PYTHONUTF8: '1', FORGE_DESIGN_PAGE_SITE: page.finale } });
       let j = null; try { j = JSON.parse(r.stdout.trim()); } catch { /* illisible : dit ci-dessous */ }
       if (!j) { pagesRendues.push({ ...base, verdict: 'NON_JUGEE', raison: r.arret ? direArret(r, 'le jugement de la page') : `sortie du jugement illisible (exit ${r.status}) : ${String(r.stderr || '').slice(0, 200)}` }); continue; }
       // Les constats citent l'adresse servie, jamais la copie temporaire.
@@ -724,6 +741,8 @@ if (args.includes('--site')) {
         ...base, verdict: citee.verdict, exit: r.status, ecarts_durs: echecs.length,
         oracles_joues: (citee.oracles || []).length, oracles_en_echec: (citee.oracles || []).filter(o => o.verdict === 'FAIL').map(o => o.oracle),
         echecs, non_juge: citee.non_juge || [],
+        // TF-3000 : une page dont l'empreinte n'a pas bougé depuis son PASS n'est pas rejugée ; le rapport le dit page par page.
+        ...(citee.verdict_repris ? { verdict_repris: citee.verdict_repris.lecture, repris_du: citee.verdict_repris.date } : {}),
       });
     }
   } finally {
@@ -742,8 +761,12 @@ if (args.includes('--site')) {
   nonJugeSite.push('la navigation est lue dans le HTML SERVI : un menu construit par script après le chargement n\'est pas relevé, et un écran que seul un lien du corps de page ou un bouton atteint (hors <nav>, <header> et rôle ARIA de navigation) n\'est pas relevé non plus');
   if (!args.some((a, i) => a === '--composition' && args[i + 1])) nonJugeSite.push('comparaison à la feuille de la composition NON JOUÉE sur toutes les pages : aucune --composition fournie (TF-2901) ; sans elle, une page restée dans l\'ancienne composition ne se distingue que par ce que les autres oracles en voient');
   if (sansInstanceSite) nonJugeSite.push('--sans-instance : les pages sont jugées comme des fichiers (--origine du site), sans l\'exploitabilité au volume réel (oracle-exploitabilite) ni les erreurs de formulaire (oracle-erreurs-formulaire) que --instance joue sur l\'écran servi');
+  // TF-3000 : les pages au verdict repris (un PASS dont l'empreinte n'a pas bougé) se disent en une ligne ; leurs lignes de cache, qui portent chacune une date, ne se répètent pas.
+  const reprises = jugees.filter(p => p.verdict_repris);
+  if (reprises.length) nonJugeSite.push(`${reprises.length} page(s) sur ${jugees.length} au verdict REPRIS, non rejugées (empreinte inchangée depuis leur PASS) : ${reprises.map(p => `${p.url} (${p.verdict_repris})`).join(' ; ')} — --rejuger force le rejugement complet`);
+  const ligneDeCache = n => n.startsWith('cache de verdicts (TF-3000) : ') && /verdict repris du|page jugée en entier/.test(n);
   // Ce que chaque page a dit à son non_juge, une fois chacun, sans les lignes de page qui se répètent d'une page à l'autre.
-  for (const ligne of new Set(jugees.flatMap(p => p.non_juge))) nonJugeSite.push(ligne);
+  for (const ligne of new Set(jugees.flatMap(p => p.non_juge).filter(n => !ligneDeCache(n)))) nonJugeSite.push(ligne);
   for (const p of jugees) delete p.non_juge;
 
   siteDit = { depart, origine: releve.origine, pages_relevees: releve.pages.length, pages_jugees: jugees.length, pages: pagesRendues };
@@ -755,7 +778,7 @@ if (args.includes('--site')) {
     process.stderr.write(`\n  site ${depart} — ${releve.pages.length} page(s) relevée(s) par la navigation, ${jugees.length} jugée(s)\n`);
     for (const p of pagesRendues) {
       const detail = p.verdict === 'FAIL' ? ` — ${p.ecarts_durs} écart(s) dur(s) : ${[...new Set(p.echecs.map(e => `${e.oracle.replace(/^oracle-/, '')} ${e.regle || ''}`.trim()))].join(', ')}`
-        : p.verdict === 'NON_JUGEE' || p.verdict === 'DOUBLON' ? ` — ${p.raison}` : '';
+        : p.verdict === 'NON_JUGEE' || p.verdict === 'DOUBLON' ? ` — ${p.raison}` : p.verdict_repris ? ` — ${p.verdict_repris}` : '';
       process.stderr.write(`  ${p.verdict.padEnd(9)} ${p.url}${detail}\n`);
     }
     process.stderr.write(echecsSite.length ? `\nFAIL — ${echecsSite.length} page(s) sur ${jugees.length} en échec\n`
@@ -833,6 +856,45 @@ if (autonomie.declenche || autonomie.non_integrees.length || autonomie.polices.i
   autonomieDite = { integrees: autonomie.integrees, non_integrees: autonomie.non_integrees, notes: autonomie.notes,
     ...(autonomie.polices.integrees.length || autonomie.polices.non_integrees.length ? { polices: autonomie.polices } : {}) };
 }
+// ── TF-3000 · la porte du cache de verdicts : une empreinte inchangée depuis un PASS ne se rejuge pas ─────────────────────────────────────────
+// Après l'intégration des ressources (le contenu jugé est établi) et avant toute passe. Hors cache : `--oracle` (un juge seul, forme du lanceur
+// général qui a son propre cache), `--contrat-runner`, `FORGE_DESIGN_CACHE=off`. `--rejuger` ne lit pas la reprise mais écrit le verdict neuf.
+const PREFIXE_CACHE = 'cache de verdicts (TF-3000) : ';
+const dossierCache = dossierDuCache();
+if (dossierCache && !seul && !contratRunner) {
+  const emp = await empreinteDuJugement({
+    html, cible, dossierPage: path.dirname(path.resolve(cible)), args, racine: RACINE, instances, certificatLocal, etatConnexion,
+    rendu, outillageRendu: rendu ? detecterOutillageRendu({ racine: RACINE }) : null,
+  });
+  if (emp.ecartee) {
+    cacheDit = { non_juge: [`${PREFIXE_CACHE}ÉCARTÉ, la page est jugée en entier : ${emp.ecartee}`] };
+  } else {
+    const identite = identiteDePage(cible, instances, process.env.FORGE_DESIGN_PAGE_SITE || '');
+    const avant = lireEntree(dossierCache, identite);
+    cacheJeu = { dossier: dossierCache, identite, empreinte: emp.sha, composants: emp.composants };
+    if (!args.includes('--rejuger') && avant && avant.verdict === 'PASS' && avant.empreinte === emp.sha && avant.sortie) {
+      const lecture = `verdict repris du ${jourHeure(avant.date)} (empreinte inchangée)`;
+      const repris = sortieReprise(avant, cible);
+      repris.artefact = cible;
+      repris.verdict_repris = { lecture, date: avant.date, empreinte: emp.sha };
+      repris.empreinte_jugement = { sha: emp.sha, composants: emp.composants };
+      repris.non_juge = [
+        `${PREFIXE_CACHE}${lecture} : la page n'a PAS été rejugée ; ce PASS vaut pour le contenu, les feuilles et scripts locaux, la version des oracles et les options de cette empreinte (--rejuger force le rejugement complet)`,
+        ...(instances.length || rendu ? [`${PREFIXE_CACHE}l'empreinte ne couvre PAS les données qu'une instance sert par API, ni l'interpréteur et le navigateur du rendu : après un changement de données ou d'outillage, --rejuger`] : []),
+        ...(repris.non_juge || []).filter(n => !n.startsWith(PREFIXE_CACHE)),
+      ];
+      if (!jsonOnly) process.stderr.write(`PASS — ${lecture} — ${path.basename(cible)}\n`);
+      process.stdout.write(JSON.stringify(repris, null, jsonOnly ? 0 : 2));
+      process.exit(0);
+    }
+    const pourquoi = args.includes('--rejuger') ? '--rejuger : rejugement complet demandé'
+      : !avant ? 'aucun verdict précédent pour cette page'
+      : avant.verdict !== 'PASS' ? `le dernier verdict de cette page était ${avant.verdict} (du ${jourHeure(avant.date)}) : seul un PASS se reprend`
+      : `empreinte changée depuis le PASS du ${jourHeure(avant.date)} : ${composantsChanges(avant.composants, emp.composants).join(', ') || 'composants inchangés (empreinte de format différent)'}`;
+    cacheDit = { non_juge: [`${PREFIXE_CACHE}page jugée en entier — ${pourquoi}`] };
+  }
+}
+
 // TF-2888 — les ressources liées que la page n'a pas pu recevoir : introuvables à côté du fichier et sans origine à lire, ou illisibles
 // à l'origine. Un hôte tiers n'a jamais été lu (raison dite « tiers » par lib/rendre-autonome.mjs) : il ne suspend aucun juge.
 const manquantes = autonomie.non_integrees.filter(x => !/tiers/.test(x.raison));
