@@ -83,8 +83,11 @@ function lireLocal(url, restant, delai, etat) {
       const morceaux = [];
       reponse.on('data', m => morceaux.push(m));
       reponse.on('end', () => {
-        const texte = Buffer.concat(morceaux).toString('utf8');
-        ok({ ok: statut >= 200 && statut < 300, status: statut, text: async () => texte });
+        const brut = Buffer.concat(morceaux);
+        const texte = brut.toString('utf8');
+        // TF-3089 : `arrayBuffer` rend les octets tels quels (une police ne se lit pas en texte), comme le `fetch` de la lecture sans certificat.
+        ok({ ok: statut >= 200 && statut < 300, status: statut, text: async () => texte,
+          arrayBuffer: async () => brut.buffer.slice(brut.byteOffset, brut.byteOffset + brut.length) });
       });
       reponse.on('error', ko);
     });

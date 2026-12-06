@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- FIXTURE — run-oracles-design --origine --rendu (TF-3089, RT-149 de Produit-82 du 05/12/2026).
+     La capture d'une instance servie dont la police de marque est déclarée par sa feuille externe (/assets/polices.css :
+     @font-face vers /assets/fonts/marque-essai.ttf). Cette police d'essai donne à CHAQUE lettre la chasse d'un em : l'intitulé
+     de l'en-tête (« nowrap ») y mesure plus de 400 px, contre ~200 px en police de repli. Sur la page servie, l'en-tête
+     déborde à 320 px et à 390 px (V1) ; dans une copie file:// dont la police n'a pas suivi, il ne déborde plus : la copie
+     rendait PASS une page que l'instance servie fait échouer (667 px contre 649 px le 05/12/2026).
+     Attendu avec --rendu : avec --origine, la police est lue à l'origine et posée dans la copie de rendu, V1 rend le même
+     débordement que la page servie ; le non_juge dit les polices intégrées. -->
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fixture capture — en-tête mesuré dans la police de marque</title>
+<link rel="stylesheet" href="/assets/polices.css">
+</head>
+<body>
+  <header>
+    <p class="entete">Tableau de bord des commandes</p>
+  </header>
+  <main>
+    <h1>Commandes</h1>
+    <p>Une phrase courte.</p>
+  </main>
+</body>
+</html>
