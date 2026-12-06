@@ -4035,6 +4035,163 @@ for (const cas of CAS) {
   }
 }
 
+// TF-3089 (RT-149 de Produit-82, 05/12/2026) — LA COPIE QUE LE RENDU MESURE EMBARQUE LES POLICES DE LA PAGE, OU LE VERDICT DIT QU'ELLE MESURE EN POLICE DE REPLI.
+// run-oracles-design --instance --origine rendait une copie file:// dont la police servie n'avait pas suivi (le navigateur refuse un @font-face http depuis un
+// document file://, la face passe en erreur) : l'en-tête mesurait 667 px dans la copie, 649 px sur la page servie. La police d'essai de la fixture donne à
+// chaque lettre la chasse d'un em : l'en-tête déborde à 390 px (scrollWidth 480 px) en police de marque, et ne déborde pas en police de repli. Deux étages :
+// la lib sans réseau (lecture injectée : la borne du tiers se prouve par ce que la lecture N'A PAS reçu), puis de bout en bout contre le serveur de recette.
+{
+  console.log(String.fromCharCode(10) + 'run-oracles-design --origine --rendu (TF-3089) — la copie rendue embarque les polices de la page, ou dit sa police de repli');
+  const { rendreAutonome } = await import('./lib/rendre-autonome.mjs');
+  const dossier = fs.mkdtempSync(path.join(os.tmpdir(), 'polices-'));
+  const serveur = { process: null };
+  try {
+    const O = 'http://127.0.0.1:1';
+    const entete = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Capture</title>';
+    const fin = '</head><body><main><h1>Capture</h1></main></body></html>';
+    const octetsPolice = Buffer.from([0, 1, 0, 0, 0, 9, 8, 7]);
+    const espion = (reponse = u => (/\.(?:ttf|woff2?)$/.test(u) ? octetsPolice : 'p { color: #111; }')) => {
+      const appels = [];
+      return { appels, lire: async (u, o) => { appels.push({ u, binaire: !!(o && o.binaire) }); return reponse(u); } };
+    };
+    const donnee = (mime = 'font/ttf') => `data:${mime};base64,${octetsPolice.toString('base64')}`;
+
+    // Lib — sens vert : la police d'une feuille liée à l'origine est lue en OCTETS et posée en data: dans la copie de rendu seulement.
+    const e1 = espion(u => (u.endsWith('.css') ? '@font-face { font-family: M; src: url(fonts/m.ttf) format("truetype"), url("fonts/m.woff2") format("woff2"); }' : octetsPolice));
+    const r1 = await rendreAutonome(entete + '<link rel="stylesheet" href="/assets/app.css">' + fin, { dossier, origine: O, lire: e1.lire, polices: true });
+    ligne(r1.polices.integrees.length === 2 && r1.polices.non_integrees.length === 0
+      && e1.appels.filter(a => /\/fonts\//.test(a.u)).every(a => a.binaire) && e1.appels.filter(a => /\/fonts\//.test(a.u)).length === 2
+      && r1.htmlRendu.includes(`url(${donnee()})`) && r1.htmlRendu.includes(`url("${donnee('font/woff2')}")`) && !/url\(\s*["']?http/.test(r1.htmlRendu),
+      `lib · sens vert : les deux polices d'un @font-face d'une feuille servie sont lues en octets et posées en data: dans htmlRendu, quote gardée (obtenu ${r1.polices.integrees.length} intégrées, ${e1.appels.filter(a => /\/fonts\//.test(a.u)).length} lectures de police)`);
+    ligne(r1.html.includes(`url(${O}/assets/fonts/m.ttf)`) && !r1.html.includes('data:font') && r1.declenche,
+      'lib · sens vert : html, que lisent les oracles statiques, reste sans blob (l\'adresse absolue de la police suit la feuille, comme avant)');
+
+    // Lib — une page sans feuille liée : le <style> de la page, adresse « racine du site » ou absolue de la boucle locale, est lu à l'origine.
+    const e2 = espion();
+    const enLigne = entete + '<style>@font-face { font-family: M; src: url(/assets/fonts/m.woff2); } body { font-family: M; }</style>' + fin;
+    const r2 = await rendreAutonome(enLigne, { dossier, origine: O, lire: e2.lire, polices: true });
+    ligne(!r2.declenche && r2.html === enLigne && r2.polices.integrees.length === 1 && r2.htmlRendu.includes(`url(${donnee('font/woff2')})`)
+      && e2.appels.length === 1 && e2.appels[0].u === `${O}/assets/fonts/m.woff2`,
+      'lib · sens vert : la police d\'un <style> de la page (adresse racine du site) est lue à l\'origine ; html repart octet pour octet, seul htmlRendu la porte');
+
+    // Lib — la borne : une police d'un hôte tiers n'est JAMAIS lue ; une police illisible ou trop lourde reste liée ; chacune est DITE.
+    const e3 = espion(u => { if (/absente/.test(u)) throw new Error('HTTP 404'); if (/lourde/.test(u)) return Buffer.alloc(3_000_001); return octetsPolice; });
+    const r3 = await rendreAutonome(entete + '<style>@font-face { font-family: T; src: url(https://fonts.exemple.invalid/t.woff2); }'
+      + ' @font-face { font-family: A; src: url(/assets/absente.woff2); } @font-face { font-family: L; src: url(/assets/lourde.woff2); }'
+      + ' @font-face { font-family: F; src: url(file:///c:/x/f.ttf); }</style>' + fin, { dossier, origine: O, lire: e3.lire, polices: true });
+    ligne(!e3.appels.some(a => /exemple\.invalid/.test(a.u)) && r3.polices.integrees.length === 0 && r3.polices.non_integrees.length === 4
+      && r3.polices.non_integrees.some(x => /exemple\.invalid/.test(x.ref) && /tiers/.test(x.raison))
+      && r3.polices.non_integrees.some(x => /absente/.test(x.ref) && /HTTP 404/.test(x.raison))
+      && r3.polices.non_integrees.some(x => /lourde/.test(x.ref) && /au-delà de 3000000/.test(x.raison))
+      && r3.polices.non_integrees.some(x => /^file:/.test(x.ref) && /fichier local/.test(x.raison))
+      && r3.htmlRendu === r3.html && !r3.htmlRendu.includes('data:font'),
+      `lib · sens rouge : une police d'un hôte tiers n'est JAMAIS lue (la lecture a reçu ${e3.appels.filter(a => /exemple\.invalid/.test(a.u)).length} adresse tierce), l'illisible, la trop lourde et la police d'un fichier local restent liées et sont listées (obtenu ${r3.polices.non_integrees.length} non intégrées)`);
+
+    // Lib — sans `polices`, les juges statiques (oracle-bascule, feuilles liées) ne lisent aucune police : htmlRendu égal à html, aucune lecture de police.
+    const e3b = espion();
+    const r3b = await rendreAutonome(enLigne, { dossier, origine: O, lire: e3b.lire });
+    ligne(r3b.htmlRendu === r3b.html && e3b.appels.length === 0 && r3b.polices.integrees.length === 0,
+      'lib · sans l\'option polices : aucune police lue ni intégrée, htmlRendu égal à html (les juges statiques ne paient rien)');
+
+    // Lib — ce qui n'est pas une police ne bouge pas : page sans @font-face, data: déjà posé, commentaire, adresse relative qui se résout sur le disque.
+    const e4 = espion();
+    const autonome = entete + '<style>p{color:#111}</style><!-- <style>@font-face { src: url(/assets/mort.woff2); }</style> -->' + fin;
+    const r4 = await rendreAutonome(autonome, { dossier, origine: O, lire: e4.lire, polices: true });
+    ligne(r4.htmlRendu === autonome && r4.html === autonome && e4.appels.length === 0 && r4.polices.integrees.length === 0 && r4.polices.non_integrees.length === 0,
+      'lib · page sans police à intégrer (un @font-face en commentaire n\'agit pas) : htmlRendu égal à html octet pour octet, aucune lecture');
+    const dejaPose = entete + `<style>@font-face { font-family: M; src: url(${donnee()}); }</style>` + fin;
+    const r5 = await rendreAutonome(dejaPose, { dossier, origine: O, lire: e4.lire, polices: true });
+    ligne(r5.htmlRendu === dejaPose && e4.appels.length === 0, 'lib · une police déjà posée en data: n\'est pas relue ni retouchée');
+    fs.mkdirSync(path.join(dossier, 'fonts'), { recursive: true });
+    fs.writeFileSync(path.join(dossier, 'fonts', 'voisine.ttf'), octetsPolice);
+    const voisine = entete + '<style>@font-face { font-family: M; src: url(fonts/voisine.ttf); }</style>' + fin;
+    const r6 = await rendreAutonome(voisine, { dossier, origine: O, lire: e4.lire, polices: true });
+    ligne(r6.htmlRendu === voisine && e4.appels.length === 0 && r6.polices.integrees.length === 0,
+      'lib · une police relative qui se résout à côté de la page reste sur le disque : ni lue à l\'origine, ni intégrée (hors du correctif)');
+    const r7 = await rendreAutonome(enLigne, { dossier, lire: e4.lire, polices: true });
+    ligne(r7.htmlRendu === enLigne && e4.appels.length === 0 && r7.polices.non_integrees.length === 0,
+      'lib · sans origine, une adresse racine du site n\'est pas résoluble : rien n\'est lu, la page repart telle quelle');
+
+    // Lib — la lecture en octets d'une instance https à certificat auto-signé (boucle locale) : les octets arrivent intacts, sans passer par du texte.
+    {
+      const { lireRessourceLocale } = await import('./lib/rendre-autonome.mjs');
+      const cle = path.join(dossier, 'cle.pem'); const cert = path.join(dossier, 'cert.pem');
+      const gen = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', cle, '-out', cert, '-days', '2',
+        '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1'], { encoding: 'utf8' });
+      if (gen.error || gen.status !== 0 || !fs.existsSync(cert)) {
+        console.log(`  SKIP  lecture d'une police en https auto-signé : openssl indisponible pour le certificat jetable (${gen.error?.message || (gen.stderr || '').trim().split(/\r?\n/).pop()})`);
+      } else {
+        const https = await import('node:https');
+        const octetsNonUtf8 = Buffer.from([0, 1, 0, 0, 0xff, 0xfe, 0x80, 0xc3, 0x28, 0x77, 0x4f, 0x46, 0x32]);
+        const srv = https.createServer({ key: fs.readFileSync(cle), cert: fs.readFileSync(cert) }, (q, r) => { r.writeHead(200, { 'content-type': 'font/woff2', connection: 'close' }); r.end(octetsNonUtf8); });
+        await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
+        try {
+          const lu = await lireRessourceLocale(`https://127.0.0.1:${srv.address().port}/p.woff2`, { certificatLocal: true, binaire: true });
+          ligne(Buffer.isBuffer(lu) && lu.equals(octetsNonUtf8),
+            `lib · sens vert : une police servie en https auto-signé de la boucle locale est lue octet pour octet (${octetsNonUtf8.length} octets dont des séquences non UTF-8 ; obtenu ${Buffer.isBuffer(lu) ? lu.length : typeof lu})`);
+        } finally { srv.closeAllConnections?.(); srv.close(); }
+      }
+    }
+
+    // De bout en bout — la capture seule, ses ressources et sa police servies par la recette.
+    const journal = path.join(dossier, 'journal.txt');
+    const port = 19700 + Math.floor(Math.random() * 90);
+    const capt = path.join(dossier, 'capture');
+    fs.mkdirSync(capt);
+    fs.copyFileSync(fx('capture-polices/page-polices.html'), path.join(capt, 'page-polices.html'));
+    fs.writeFileSync(path.join(capt, 'page-absente.html'), fs.readFileSync(fx('capture-polices/page-polices.html'), 'utf8')
+      .replace('<link rel="stylesheet" href="/assets/polices.css">',
+        '<style>@font-face { font-family: "Marque Essai"; src: url(/assets/fonts/absente.ttf) format("truetype"); } body { margin: 0; font-family: "Marque Essai", serif; font-size: 16px; line-height: 24px; color: #1a1a1a; background: #ffffff; } header, main { padding: 16px; } .entete { margin: 0; white-space: nowrap; } h1 { font-size: 24px; line-height: 32px; margin: 0 0 16px; }</style>'), 'utf8');
+    serveur.process = spawn(process.execPath, [path.join(ici, 'lib', 'serveur-recette-verification.mjs'), fx('capture-polices'), String(port), journal], { stdio: 'ignore' });
+    let pret = false;
+    for (let i = 0; i < 40 && !pret; i++) {
+      const s = spawnSync(process.execPath, ['-e', 'fetch(process.argv[1]).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))', `http://127.0.0.1:${port}/assets/polices.css`]);
+      pret = s.status === 0;
+    }
+    if (!pret) {
+      ligne(false, 'serveur local de recette indisponible');
+    } else if (!OUTILLAGE_RENDU.ok) {
+      console.log(`  SKIP  rendu des captures : outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+    } else {
+      const origine = `http://127.0.0.1:${port}`;
+      const lancer = (cible, ...a) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), cible, ...a, '--json-only'], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+        let j = null; try { j = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+        return { code: r.status, json: j, nj: j?.non_juge || [], rendus: (j?.oracles || []).filter(o => /^render_page/.test(o.oracle)) };
+      };
+      const debord = o => ((o?.findings || []).find(f => f.regle === 'V1' && /390px/.test(f.msg)) || {}).msg;
+      // Le témoin : la page SERVIE, rendue par render_page.py à son adresse, déborde à 390 px (police de marque chargée).
+      const brut = spawnSync(OUTILLAGE_RENDU.python, [OUTILLAGE_RENDU.renderPage, `${origine}/page-polices.html`, '--widths', '390', '--output', 'json', '--out', dossier], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+      let jb = null; try { jb = JSON.parse(brut.stdout.trim()); } catch { /* illisible */ }
+      const servi = jb?.breakpoints?.['390']?.issues?.v1_overflow?.[0]?.detail;
+      ligne(jb?.verdict === 'FAIL' && /scrollWidth \d+px > viewport 390px/.test(servi || ''),
+        `témoin · la page servie, police de marque chargée, déborde à 390 px : render_page.py rend FAIL « ${servi} » (obtenu ${jb?.verdict})`);
+
+      const avec = lancer(path.join(capt, 'page-polices.html'), '--origine', origine, '--rendu');
+      ligne(avec.rendus.length === 2 && avec.rendus.every(o => o.verdict === 'FAIL') && avec.rendus.every(o => debord(o) === `390px — document — ${servi}`),
+        `sens vert · --origine --rendu : la copie rendue mesure la page comme la page servie, le même débordement à 390 px en clair et en sombre (servie « ${servi} » ; copie ${avec.rendus.map(o => (debord(o) || 'aucun').replace(/^390px — document — /, '')).join(' / ')})`);
+      ligne(avec.rendus.every(o => !(o.findings || []).some(f => /render_page:unmeasured/.test(f.regle || '') && /polices/.test(f.msg || ''))),
+        'sens vert · aucune face en erreur : render_page ne range plus la police en « non mesurable » (la face est chargée dans la copie)');
+      ligne(avec.nj.some(n => /1 fichier\(s\) de police déclaré\(s\) par la page, lus à la boucle locale et posés en data: dans la copie que le RENDU mesure \(TF-3089 ; \/assets\/fonts\/marque-essai\.ttf \d+ o\)/.test(n))
+        && (avec.json?.page_rendue_autonome?.polices?.integrees || []).length === 1 && (avec.json?.page_rendue_autonome?.polices?.non_integrees || []).length === 0
+        && !avec.nj.some(n => /POLICE DE REPLI/.test(n)),
+        'sens vert · le non_juge dit la police intégrée à la copie de rendu, le JSON porte page_rendue_autonome.polices, aucun repli n\'est annoncé');
+      ligne(!JSON.stringify(avec.json).includes('forge-design-autonome') && fs.readdirSync(capt).sort().join() === 'page-absente.html,page-polices.html',
+        'sens vert · les constats citent la capture, jamais une copie temporaire, et rien n\'est écrit à côté de la cible');
+
+      // Sens rouge — la police déclarée n'a pas pu être lue (404) : la copie la mesure en police de repli, et le verdict le DIT au lieu de se taire.
+      const absente = lancer(path.join(capt, 'page-absente.html'), '--origine', origine, '--rendu');
+      ligne(absente.rendus.length === 2 && absente.rendus.every(o => o.verdict === 'PASS' && !debord(o)) && (absente.json?.page_rendue_autonome?.polices?.non_integrees || []).length === 1,
+        `sens rouge · une police illisible reste liée : la copie mesure en police de repli (render_page PASS, aucun débordement : obtenu ${absente.rendus.map(o => o.verdict).join('/')}) et le JSON liste la police non intégrée`);
+      ligne(absente.nj.some(n => /1 fichier\(s\) de police déclaré\(s\) par la page NON intégré\(s\) à la copie \(http:\/\/127\.0\.0\.1:\d+\/assets\/fonts\/absente\.ttf : lecture impossible \(HTTP 404\)\)/.test(n) && /POLICE DE REPLI/.test(n)),
+        'sens rouge · le non_juge nomme la police non intégrée, la raison, et dit que la copie rendue peut la mesurer avec une POLICE DE REPLI');
+    }
+  } finally {
+    if (serveur.process) serveur.process.kill();
+    fs.rmSync(dossier, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 // TF-2430 (lot Produit-82 du 10/11/2026) — UN COMPOSANT DU SOCLE SERVI EST IMPUTÉ AU SOCLE, COMME LE BLOC SCELLÉ. Sur une page
 // d'application servie, run-oracles-design disait « fantômes » 7 boutons que le composant table-filters.css du socle habille
 // (`.tf-actions button { background: none; border: none }` s'apparie à tout bouton, l'appariement ne remontant pas les ancêtres) ;

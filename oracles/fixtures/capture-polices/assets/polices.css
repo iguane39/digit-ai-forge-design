@@ -1,0 +1,5 @@
+@font-face { font-family: "Marque Essai"; src: url(fonts/marque-essai.ttf) format("truetype"); font-weight: 400; font-display: swap; }
+body { margin: 0; font-family: "Marque Essai", serif; font-size: 16px; line-height: 24px; color: #1a1a1a; background: #ffffff; }
+header, main { padding: 16px; }
+.entete { margin: 0; white-space: nowrap; }
+h1 { font-size: 24px; line-height: 32px; margin: 0 0 16px; }

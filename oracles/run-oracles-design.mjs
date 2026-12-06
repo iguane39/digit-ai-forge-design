@@ -550,7 +550,7 @@ function lancerOracleA11y(cible, outillage) {
 
 // TF-2888 : `sansPage` (une feuille de la page n'a pas été reçue) ne rend pas la page — render_page.py jugerait un document sans sa
 // mise en forme (V1 factice) —, et laisse oracle-a11y, structurel, sur le fichier tel quel.
-function lancerRendu(cible, { sansPage = false } = {}) {
+function lancerRendu(cible, { sansPage = false, cibleRendu = null } = {}) {
   const outillage = detecterOutillageRendu({ racine: RACINE });
   if (!outillage.ok) {
     return [{ oracle: 'rendu(render_page+a11y)', verdict: 'SKIP',
@@ -561,7 +561,8 @@ function lancerRendu(cible, { sansPage = false } = {}) {
   const base = `forge-design-rendu-${process.pid}-${Date.now()}`;
   // TF-2199 : la visite guidée ouverte au premier affichage recouvre la page statique et fabrique des écarts ; elle est
   // masquée dans les copies de rendu (son câblage est jugé par X8 sur l'instance), et le rapport le dit.
-  const statique = neutraliserVisite(html);
+  // TF-3089 : les copies de rendu partent de la page AVEC ses polices intégrées (cibleRendu) quand il y en a ; a11y et les détections lisent l'original.
+  const statique = neutraliserVisite(cibleRendu && cibleRendu !== cible ? fs.readFileSync(cibleRendu, 'utf8') : html);
   // TF-2678 : une page à visibilité pilotée par des données se rend dans ses deux états extrêmes quand l'option le demande.
   // Le marqueur par défaut se lit dans la page ; un sélecteur propre au produit ne se lit pas, il est pris pour présent.
   const selecteurVisibilite = opt('--visibilite-selecteur') || SELECTEUR_VISIBILITE;
@@ -809,7 +810,7 @@ if (origineDonnee) {
   } catch { refus = 'adresse illisible'; }
   if (refus) sortir('SKIP', [], [`--origine REFUSÉ pour ${origine} (${refus}) : l'origine d'une page capturée est bornée aux hôtes de boucle locale (localhost, 127.0.0.1, ::1), aucun accès réseau vers un tiers — rien n'a été jugé`], 2);
 }
-const autonomie = await rendreAutonome(html, { dossier: path.dirname(path.resolve(cible)), origine, certificatLocal });
+const autonomie = await rendreAutonome(html, { dossier: path.dirname(path.resolve(cible)), origine, certificatLocal, polices: rendu });
 let fichierJuge = cible;
 if (autonomie.declenche) {
   html = autonomie.html;
@@ -818,8 +819,19 @@ if (autonomie.declenche) {
   process.on('exit', () => { try { fs.unlinkSync(tmpAutonome); } catch { /* best-effort */ } });
   fichierJuge = tmpAutonome;
 }
-if (autonomie.declenche || autonomie.non_integrees.length) {
-  autonomieDite = { integrees: autonomie.integrees, non_integrees: autonomie.non_integrees, notes: autonomie.notes };
+// TF-3089 (RT-149 de Produit-82) — la copie que le RENDU mesure embarque les polices que la page déclare (lues à la boucle locale, posées en data:) :
+// un document file:// ne recharge pas une police http (face en erreur) et mesurait en police de repli (667 px contre 649 px sur la page servie).
+// Les oracles statiques gardent la copie sans ces blobs ; une police qui n'a pas pu être intégrée se dit au non_juge (mesure en police de repli).
+let fichierRendu = fichierJuge;
+if (rendu && autonomie.polices.integrees.length) {
+  fichierRendu =path.join(os.tmpdir(), `forge-design-autonome-polices-${process.pid}-${Date.now()}.html`);
+  fs.writeFileSync(fichierRendu, autonomie.htmlRendu, 'utf8');
+  const tmpRendu = fichierRendu;
+  process.on('exit', () => { try { fs.unlinkSync(tmpRendu); } catch { /* best-effort */ } });
+}
+if (autonomie.declenche || autonomie.non_integrees.length || autonomie.polices.integrees.length || autonomie.polices.non_integrees.length) {
+  autonomieDite = { integrees: autonomie.integrees, non_integrees: autonomie.non_integrees, notes: autonomie.notes,
+    ...(autonomie.polices.integrees.length || autonomie.polices.non_integrees.length ? { polices: autonomie.polices } : {}) };
 }
 // TF-2888 — les ressources liées que la page n'a pas pu recevoir : introuvables à côté du fichier et sans origine à lire, ou illisibles
 // à l'origine. Un hôte tiers n'a jamais été lu (raison dite « tiers » par lib/rendre-autonome.mjs) : il ne suspend aucun juge.
@@ -1333,7 +1345,7 @@ if (!seul || seul === 'navigation-servie') {
   }
 }
 
-if (rendu) resultats.push(...lancerRendu(fichierJuge, { sansPage: feuillesAbsentes }).map(citerLaCible));
+if (rendu) resultats.push(...lancerRendu(fichierJuge, { sansPage: feuillesAbsentes, cibleRendu: fichierRendu }).map(citerLaCible));
 
 // ── TF-3070 · l'état de connexion atteint chaque oracle de la version servie, ou l'oracle se déclare HORS SESSION ──
 // Avec --etat-connexion : les cinq juges du navigateur (exploitabilité, erreurs de formulaire, contraste des séries, effets des contrôles, navigation),
@@ -1365,8 +1377,19 @@ const nonJuge = [
   ...(autonomie.declenche ? [
     `page capturée rendue AUTONOME avant les oracles (TF-2309) : ${autonomie.integrees.filter(x => x.type === 'style').length} feuille(s) de style et `
     + `${autonomie.integrees.filter(x => x.type === 'script').length} script(s) intégrés (${autonomie.integrees.map(x => x.ref).join(', ')}), lus à côté du fichier ou à l'origine ${origine ? `${origine}${origineInstance ? ' (celle de --instance, TF-2888)' : ''}` : 'déclarée dans la page'} ; `
-    + 'les images, les polices, les @import et les imports relatifs d\'un module ne sont pas intégrés'
+    + 'les images, les @import et les imports relatifs d\'un module ne sont pas intégrés'
     + (autonomie.notes.length ? ` — ${autonomie.notes.join(' ; ')}` : ''),
+  ] : []),
+  // TF-3089 — ce que la copie de rendu a reçu de la charte typographique de la page, et ce qu'elle mesure faute de l'avoir reçu.
+  ...(rendu && autonomie.polices.integrees.length ? [
+    `${autonomie.polices.integrees.length} fichier(s) de police déclaré(s) par la page, lus à la boucle locale et posés en data: dans la copie que le RENDU mesure (TF-3089 ; `
+    + `${autonomie.polices.integrees.map(x => `${x.ref.replace(/^https?:\/\/[^/]+/i, '')} ${x.octets} o`).join(', ')}) : `
+    + 'les largeurs de la copie sont celles de la police de la page, comme sur la page servie ; les oracles statiques lisent la copie sans ces blobs',
+  ] : []),
+  ...(rendu && autonomie.polices.non_integrees.length ? [
+    `${autonomie.polices.non_integrees.length} fichier(s) de police déclaré(s) par la page NON intégré(s) à la copie (${autonomie.polices.non_integrees.map(x => `${x.ref} : ${x.raison}`).join(' ; ')}) : `
+    + 'la copie rendue peut les mesurer avec une POLICE DE REPLI — V1, L2 et les largeurs de colonnes y peuvent différer de la page servie (TF-3089) ; '
+    + 'un rendu de la page servie elle-même (render_page.py sur l\'adresse de l\'instance) tranche',
   ] : []),
   ...(feuillesLieesLues.length && !seul ? [
     `${feuillesLieesLues.length} feuille(s) liée(s) locale(s) lue(s) à côté de la page (${feuillesLieesLues.map(x => x.ref).join(', ')}) par oracle-motion et oracle-bascule SEULEMENT (TF-2810, TF-2811) : `
