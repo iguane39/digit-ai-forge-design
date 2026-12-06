@@ -18,6 +18,11 @@ const ici = path.dirname(fileURLToPath(import.meta.url));
 const fx = f => path.join(ici, 'fixtures', f);
 const skill = f => path.join(ici, '..', 'skills', 'ameliore-le-design', 'scripts', f);
 
+// TF-3000 — run-oracles-design reprend le PASS d'une page dont l'empreinte n'a pas bougé. Cette recette rejoue les MÊMES pages sous des
+// variables d'environnement qui changent le jugement sans changer l'empreinte (faux render_page, délais) et compte des lancements : elle
+// coupe le cache de verdicts pour tous ses enfants. Le cache a son propre verrou, self-test-verdict-repris.mjs, joué plus bas avec son dossier.
+process.env.FORGE_DESIGN_CACHE = 'off';
+
 // Contrat JSON par défaut : celui des oracles .mjs de la forge.
 const CONTRAT_MJS = ['oracle', 'domaine', 'artefact', 'verdict', 'findings', 'non_juge'];
 // check_maquette.py est un contrôle de parcours, pas un oracle de domaine : son
@@ -3344,6 +3349,15 @@ for (const cas of CAS) {
 {
   console.log(String.fromCharCode(10) + 'self-test-regles-jouees.mjs (TF-2287) — la plage citée par un oracle dérive de sa liste jouée, deux sens');
   const r = spawnSync(process.execPath, [path.join(ici, 'self-test-regles-jouees.mjs')], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  const dernier = (r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+  ligne(r.status === 0, `verrou dédié · exit 0 (obtenu ${r.status}) — ${dernier.slice(0, 120)}`);
+}
+
+// TF-3000 — le verrou dédié des contrôles d'écran incrémentaux (verdict repris) est rejoué par la recette d'ensemble. Il a son propre fichier,
+// son propre dossier de cache et ses propres pages ; il ne demande aucun outillage de rendu. Il rend la main à environ 4 minutes.
+{
+  console.log(String.fromCharCode(10) + 'self-test-verdict-repris.mjs (TF-3000) — un PASS dont l\'empreinte n\'a pas bougé est repris, un FAIL jamais, deux sens');
+  const r = spawnSync(process.execPath, [path.join(ici, 'self-test-verdict-repris.mjs')], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 900000, env: { ...process.env, FORGE_DESIGN_CACHE: '' } });
   const dernier = (r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
   ligne(r.status === 0, `verrou dédié · exit 0 (obtenu ${r.status}) — ${dernier.slice(0, 120)}`);
 }
