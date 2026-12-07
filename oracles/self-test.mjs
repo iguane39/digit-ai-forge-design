@@ -6256,6 +6256,30 @@ if (!OUTILLAGE_DOCUMENT.ok) {
       ligne(cs1.every(f => /série .*\[data-serie=|série (rect|path)/.test(f.msg)) && !rouge.json.findings.some(f => /grille/.test(f.msg)),
         'sens rouge · les séries sont nommées (data-serie, forme du graphique) et les lignes de grille du graphique, nommées « grille », ne sont pas jugées comme des séries');
 
+      // TF-3156 (décision R-58 du 07/12/2026) — une boîte de nœud (<rect> reconnu, peint par son remplissage, qui porte du texte) n'est pas une
+      // marque de série. Avant : l'exemple de référence de digit-ai-schemas rendait 7 constats CS1 sur ses boîtes (1,05:1 à 1,15:1 sur #F7F8FA).
+      // Deux fixtures jumelles : la verte (trois boîtes pastel + une vraie barre à 6,1:1) FAILait avant, passe ; la rouge garde ses vraies séries accusées.
+      const noeudsVert = lancerCS(cs('contraste-series-noeuds-verte.html'));
+      ligne(noeudsVert.code === 0 && noeudsVert.json?.verdict === 'PASS' && noeudsVert.durs.length === 0
+        && noeudsVert.json.non_juge.some(n => /^3 boîte\(s\) de nœud \(<rect> reconnu, peint par son remplissage, qui porte du texte\) non jugée\(s\) comme série/.test(n))
+        && noeudsVert.json.non_juge.some(n => /^mesuré : 1 marque\(s\) de série et 0 jeton\(s\)/.test(n)),
+        `boîtes de nœud, sens vert · trois boîtes pastel à texte (1,05:1 à 1,15:1) ne sont plus accusées, la vraie barre (#1D4ED8) est mesurée : PASS exit 0, « 3 boîte(s) de nœud » au non_juge (obtenu ${noeudsVert.json?.verdict}, exit ${noeudsVert.code}, ${noeudsVert.durs.length} écart(s))`);
+      const noeudsRouge = lancerCS(cs('contraste-series-noeuds-rouge.html'));
+      const nr = noeudsRouge.durs.filter(f => f.regle === 'CS1');
+      ligne(noeudsRouge.code === 1 && nr.length === 3
+        && [['#F6D6A8', 'b-dessus'], ['#A5C8FF', 'b-nue'], ['#A7E3CC', 'b-declaree\\[data-serie="Registre"\\]']].every(([c, n]) => nr.some(f => new RegExp(`série rect\\.${n} : couleur ${c} sur #F7F8FA, contraste [0-9.]+:1 < 3:1`).test(f.msg)))
+        && !nr.some(f => /#FEF3C7|#FCA5A5/.test(f.msg))
+        && noeudsRouge.json.non_juge.some(n => /^2 boîte\(s\) de nœud /.test(n)),
+        `boîtes de nœud, sens rouge · les vraies séries restent accusées (barre à valeur au-dessus #F6D6A8, barre nue #A5C8FF, barre DÉCLARÉE à texte et trait #A7E3CC) : FAIL exit 1, CS1 ×3, sans #FEF3C7 (boîte) ni #FCA5A5 (barre étiquetée non déclarée : limite dite, 2 boîtes comptées) (obtenu CS1 ×${nr.length}, exit ${noeudsRouge.code})`);
+      // Le rect peint par son seul trait (cadre de voie, fill none) ne tombe pas dans l'exception : il reste jugé comme avant.
+      const cadre = path.join(dossierCS, 'cadre-trait.html');
+      fs.writeFileSync(cadre, '<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Cadre</title></head><body style="background:#F7F8FA"><figure>'
+        + '<svg role="img" aria-label="Un cadre à trait pâle" width="300" height="150" viewBox="0 0 300 150"><rect x="10" y="10" width="200" height="100" fill="none" stroke="#CBD5E1" stroke-width="2"/>'
+        + '<text x="110" y="65" text-anchor="middle" font-size="12">Voie</text><rect x="230" y="30" width="50" height="100" fill="#1D4ED8"/></svg></figure></body></html>', 'utf8');
+      const cadreR = lancerCS(cadre);
+      ligne(cadreR.code === 1 && cadreR.durs.length === 1 && /couleur #CBD5E1 sur #F7F8FA, contraste 1\.\d+:1 < 3:1/.test(cadreR.durs[0].msg) && !cadreR.json.non_juge.some(n => /boîte\(s\) de nœud/.test(n)),
+        `boîtes de nœud, périmètre · un rect peint par son seul trait (fill none), même avec du texte dedans, reste jugé comme série : FAIL exit 1, CS1 ×1 (#CBD5E1), aucune boîte comptée (obtenu ${cadreR.json?.verdict}, ${cadreR.durs.length} écart(s))`);
+
       // Pas de série déclarée ni reconnue : SKIP motivé que l'agrégat dit SANS OBJET, jamais un PASS.
       const sans = lancerCS(cs('tokens-verte.html'));
       ligne(sans.code === 2 && sans.json?.verdict === 'SKIP' && /^aucune série à juger dans le document/.test(sans.json?.non_juge?.[0] || ''),

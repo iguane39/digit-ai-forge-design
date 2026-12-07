@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fixture rouge — oracle-contraste-series, boîtes de nœud</title>
+<!-- provenance : TF-3156 (décision R-58 du 07/12/2026). Jumelle de contraste-series-noeuds-verte.html : la correction ne doit pas affaiblir
+     le jugement des vraies séries. Trois barres restent accusées pour la bonne raison :
+       - une barre pastel (#F6D6A8) dont la valeur est écrite AU-DESSUS, hors de sa boîte : accusée sur son remplissage ;
+       - une barre pastel (#A5C8FF) sans texte : accusée sur son remplissage ;
+       - une barre DÉCLARÉE (data-serie) pastel (#A7E3CC) qui porte un texte ET un trait sombre : la déclaration du produit reste mesurée
+         sur son remplissage, texte ou non.
+     Deux formes ne sont plus mesurées : une boîte de nœud (#FEF3C7, texte, trait) et, LIMITE DÉCLARÉE de la correction, une barre pastel
+     (#FCA5A5) dont la valeur est écrite DANS la barre sans que la page la déclare : le rect porte du texte, il passe sans mesure (le
+     non_juge le compte et dit de déclarer la série). Attendu : FAIL, exit 1, CS1 ×3 (#F6D6A8, #A5C8FF, #A7E3CC), 2 boîtes comptées.
+     Avant TF-3156 : CS1 ×5, #FEF3C7 et #FCA5A5 en plus. -->
+<style>
+  :root { --page: #F7F8FA; --texte: #111827; }
+  body { margin: 0; padding: 24px; background: var(--page); color: var(--texte); font-family: sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  svg { display: block; width: 520px; height: 280px; }
+  .noeud rect { fill: #FEF3C7; stroke: #92400E; stroke-width: 1.4; }
+  .noeud text, .valeur { fill: var(--texte); font-size: 12px; }
+  .b-dessus { fill: #F6D6A8; }
+  .b-nue { fill: #A5C8FF; }
+  .b-declaree { fill: #A7E3CC; stroke: #14532D; stroke-width: 1.4; }
+  .b-dedans { fill: #FCA5A5; }
+</style>
+</head>
+<body>
+  <h1>Chaîne de traitement</h1>
+  <figure style="margin:0">
+    <svg role="img" aria-label="Une étape et quatre volumes traités" viewBox="0 0 520 280">
+      <g class="noeud"><rect x="10" y="10" width="150" height="60" rx="8"/><text x="85" y="45" text-anchor="middle">Dépôt source</text></g>
+      <text class="valeur" x="50" y="112" text-anchor="middle">120</text>
+      <rect class="b-dessus" x="10" y="120" width="80" height="150"/>
+      <rect class="b-nue" x="130" y="170" width="80" height="100"/>
+      <rect class="b-declaree" data-serie="Registre" x="250" y="120" width="80" height="150"/>
+      <text class="valeur" x="290" y="200" text-anchor="middle">90</text>
+      <rect class="b-dedans" x="370" y="120" width="80" height="150"/>
+      <text class="valeur" x="410" y="200" text-anchor="middle">75</text>
+    </svg>
+  </figure>
+</body>
+</html>

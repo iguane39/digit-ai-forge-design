@@ -15,6 +15,9 @@
 //        <svg> de graphique reconnu (svg[role="img"], ou dans <figure>, .chart, [data-chart], .graphique) d'au moins 64 × 64 px, hors
 //        axes, grilles, repères et fonds (classe ou identifiant qui les nomme, aria-hidden, forme qui couvre l'essentiel du graphique).
 //        La couleur d'une marque est son remplissage, à défaut son trait (SVG), ou son fond (HTML), composée avec son opacité.
+//        Exception (TF-3156) : un <rect> RECONNU (non déclaré), peint par son remplissage, qui porte du texte (le centre d'un <text> visible
+//        tombe dans sa boîte) est une boîte de nœud, pas une marque de série : il n'est pas mesuré et le non_juge le compte. Une marque
+//        DÉCLARÉE (data-serie) reste mesurée, texte ou non ; un <rect> sans texte, un cercle, un tracé et un rect peint par son seul trait aussi.
 //   CS2  un JETON de série (`--serie-*`, `--series-*`, `--chart-*`, `--graph-*`, `--viz-*`, déclaré dans une feuille de la page) sous 3:1
 //        contre la surface de la page (`--surface`, `--fond-surface`…, à défaut le fond effectif du <body>).
 // Les deux thèmes sont mesurés (clair, puis sombre par data-theme="dark") ; un constat est dit une fois, avec les thèmes qu'il touche.
@@ -130,6 +133,19 @@ const MESURE = String.raw`(seuils) => {
     return serie ? nom + '[data-serie="' + serie + '"]' : nom;
   };
   const NOMME_DECOR = /(^|[\s_-])(axis|axes?|grid|grille|gridlines?|ticks?|graduations?|baseline|domain|background|bg|fond|cadre|frame|border|bordure|quadrillage)([\s_-]|$)/i;
+  // Un <text> visible dont le centre tombe dans la boîte du <rect> : le rect porte du texte (boîte de nœud).
+  let boitesTexte = 0;
+  const porteTexte = (el) => {
+    const svg = el.ownerSVGElement; if (!svg) return false;
+    const b = el.getBoundingClientRect();
+    for (const t of svg.querySelectorAll('text')) {
+      if (!(t.textContent || '').trim() || !visible(t)) continue;
+      const r = t.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) return true;
+    }
+    return false;
+  };
   const marques = [];
   const sansCouleur = [];
   const vu = new Set();
@@ -150,6 +166,9 @@ const MESURE = String.raw`(seuils) => {
       else if (parseFloat(s.borderTopWidth) > 0) { paint = rgba(s.borderTopColor); via = 'border'; }
     }
     if (!paint || paint[3] === 0) return;
+    // TF-3156 · un <rect> RECONNU (non déclaré) peint par son remplissage qui PORTE du texte est une boîte de nœud : le texte porte l'information,
+    // ce n'est pas une marque de série. Il est compté et dit au non_juge, non mesuré. Une marque déclarée (data-serie) reste mesurée.
+    if (source === 'svg' && via === 'fill' && el.tagName.toLowerCase() === 'rect' && porteTexte(el)) { boitesTexte++; return; }
     paint[3] *= opaciteChaine(el);
     const fond = fondDerriere(el);
     const rendu = mixer(paint, fond);
@@ -205,7 +224,7 @@ const MESURE = String.raw`(seuils) => {
     if (c[3] === 0) continue;   // valeur absente ou non-couleur (--series-count: 8)
     jetons.push({ nom, couleur: hex(mixer(c, surface)), fond: hex(surface), surface: surfaceNom });
   }
-  return { marques, jetons, sans_couleur: sansCouleur, feuilles_illisibles: feuillesIllisibles };
+  return { marques, jetons, sans_couleur: sansCouleur, feuilles_illisibles: feuillesIllisibles, boites_texte: boitesTexte };
 }`;
 
 function mesurer(theme) {
@@ -222,7 +241,7 @@ function mesurer(theme) {
 const THEMES = [['clair', null], ['sombre', 'dark']];
 // Un constat par (règle, couleur, fond) : il porte les thèmes qui le montrent, le nombre de marques et la première.
 const constats = new Map();
-let jugees = 0, marquesTotal = 0, jetonsTotal = 0, sansCouleur = 0;
+let jugees = 0, marquesTotal = 0, jetonsTotal = 0, sansCouleur = 0, boitesTexte = 0;
 const dejaVu = new Map();   // cible -> signature de la mesure du thème clair, pour dire un thème sombre identique (page sans thème sombre)
 for (const [nomTheme, optTheme] of THEMES) {
   const sortie = mesurer(optTheme);
@@ -236,6 +255,7 @@ for (const [nomTheme, optTheme] of THEMES) {
     else if (dejaVu.get(res.cible) === signature) { NJ.push(`${ou} : le thème sombre rend les mêmes couleurs que le clair — aucun thème sombre déclaré par la page, rien de plus à juger`); continue; }
     if (nomTheme === 'clair') { jugees++; marquesTotal += m.marques.length; jetonsTotal += m.jetons.length; }
     sansCouleur += m.sans_couleur.length;
+    if (nomTheme === 'clair') boitesTexte += m.boites_texte;
     if (m.feuilles_illisibles) NJ.push(`${ou} : ${m.feuilles_illisibles} feuille(s) de style d'une autre origine non lue(s) : leurs jetons de série ne sont pas relevés (CS2)`);
     for (const x of m.marques) {
       const ratio = contrast(couleur(x.couleur), couleur(x.fond));
@@ -271,6 +291,7 @@ for (const c of [...constats.values()].sort((a, b) => a.ratio - b.ratio)) {
   }
 }
 if (sansCouleur) NJ.push(`${sansCouleur} série(s) peinte(s) par un dégradé, un motif ou une image : couleur non mesurée`);
+if (boitesTexte) NJ.push(`${boitesTexte} boîte(s) de nœud (<rect> reconnu, peint par son remplissage, qui porte du texte) non jugée(s) comme série : le texte porte l'information. Une barre étiquetée que la page ne déclare pas passe ici sans mesure : la déclarer (data-serie) pour qu'elle soit jugée (CS1, TF-3156)`);
 NJ.push(`mesuré : ${marquesTotal} marque(s) de série et ${jetonsTotal} jeton(s) de série sur ${jugees} page(s), en thème clair puis sombre`);
 
 const durs = F.filter(f => f.sev === 'bloquant' || f.sev === 'majeur');
