@@ -1954,6 +1954,78 @@ for (const cas of CAS) {
   }
 }
 
+// TF-3149 (campagne du 07/12/2026, décision R-58) — run-oracles-design JUGE LE render_page.py DU DÉPÔT EN COURS QUAND IL EXISTE, LA COPIE
+// INSTALLÉE SINON, ET LE RAPPORT DIT LAQUELLE. Le chemin était fixé sur ~/.claude/skills/… : une branche qui change render_page.py n'était
+// pas jugée par la critique de rendu avant propagation. Sens rouge : un render_page.py sous la racine jugée ou sous $FORGE_ROOT gagne sur la
+// copie installée (l'ancien code rendait toujours la copie installée) ; sens vert : sans copie dans un dépôt, la copie installée sert, comme avant.
+// De bout en bout, la copie installée est un faux qui manque la capture de 390 px : seul le render_page.py du dépôt, sain, rend PASS.
+{
+  console.log(String.fromCharCode(10) + 'lib/rendu.mjs choisirRenderPage (TF-3149) — le render_page.py du dépôt en cours, la copie installée sinon, le rapport le dit');
+  const { choisirRenderPage, direInterpreteur } = await import('./lib/rendu.mjs');
+  const sous = b => path.join(b, '.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py');
+  const home = path.join(os.tmpdir(), 'faux-home-3149');
+  const depot = path.join(os.tmpdir(), 'faux-depot-3149');
+  const parc = path.join(os.tmpdir(), 'faux-parc-3149');
+  const existent = (...bases) => p => bases.some(b => p === sous(b));
+  const r1 = choisirRenderPage({ racine: depot, forgeRoot: parc, home, existe: existent(depot, parc, home) });
+  ligne(r1.via === 'depot' && r1.chemin === sous(depot) && r1.lieu === 'racine jugée',
+    `sens rouge · un render_page.py sous la racine jugée, sous $FORGE_ROOT et installé : celui de la racine jugée gagne (obtenu ${r1.via}, ${r1.chemin})`);
+  const r2 = choisirRenderPage({ racine: depot, forgeRoot: parc, home, existe: existent(parc, home) });
+  ligne(r2.via === 'depot' && r2.chemin === sous(parc) && r2.lieu === '$FORGE_ROOT',
+    `sens rouge · pas de render_page.py sous la racine jugée mais un sous $FORGE_ROOT : celui-là gagne sur la copie installée (obtenu ${r2.via}, ${r2.chemin})`);
+  const r3 = choisirRenderPage({ racine: depot, forgeRoot: parc, home, existe: existent(home) });
+  ligne(r3.via === 'installee' && r3.chemin === sous(home) && r3.lieu === 'copie installée',
+    `sens vert · aucun render_page.py dans un dépôt : la copie installée sert, comme avant (obtenu ${r3.via}, ${r3.chemin})`);
+  const r4 = choisirRenderPage({ racine: depot, forgeRoot: null, home, existe: existent(depot) });
+  ligne(r4.via === 'depot' && r4.chemin === sous(depot) && choisirRenderPage({ racine: null, forgeRoot: null, home, existe: () => false }).via === 'installee',
+    '$FORGE_ROOT non posée : la racine jugée suffit ; ni racine ni $FORGE_ROOT : la copie installée, sans erreur');
+  const dit = direInterpreteur({ python: 'python', executable: 'C:/reel/python.exe', via: 'PATH', renderPage: sous(depot), renderPageVia: 'depot', renderPageLieu: 'racine jugée' });
+  const ditInstalle = direInterpreteur({ python: 'python', executable: 'C:/reel/python.exe', via: 'PATH', renderPage: sous(home), renderPageVia: 'installee', renderPageLieu: 'copie installée' });
+  ligne(/render_page\.py du dépôt en cours \(racine jugée\)/.test(dit) && dit.includes(sous(depot)) && /render_page\.py de la copie installée/.test(ditInstalle) && ditInstalle.includes(sous(home)),
+    'le non_juge dit quel render_page.py a joué (dépôt en cours ou copie installée) et son chemin, sur la ligne qui nomme déjà l\'interpréteur');
+
+  const maison = fs.mkdtempSync(path.join(os.tmpdir(), 'render-page-depot-'));
+  try {
+    const poser = (base, source, cible, transformer = t => t) => {
+      const dest = path.join(base, ...cible);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, transformer(fs.readFileSync(fx(source), 'utf8')), 'utf8');
+    };
+    const dossierHome = path.join(maison, 'home'); const dossierDepot = path.join(maison, 'depot'); const dossierVide = path.join(maison, 'vide');
+    fs.mkdirSync(dossierVide);
+    const CIBLE_RP = ['.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py'];
+    // La copie INSTALLÉE est périmée : elle manque la capture de 390 px (le faux lit FAUX_RENDU_MANQUE, ici forcé à 390). Celle du dépôt est saine.
+    poser(dossierHome, 'faux-render-page.py', CIBLE_RP, t => t.replace('manque = largeurs_de("FAUX_RENDU_MANQUE")', 'manque = largeurs_de("FAUX_RENDU_MANQUE") | {390}'));
+    poser(dossierHome, 'faux-oracle-a11y.py', ['.claude', 'skills', 'quality-oracles', 'scripts', 'oracle-a11y.py']);
+    poser(dossierDepot, 'faux-render-page.py', CIBLE_RP);
+    const jouer = forgeRoot => {
+      const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), fx('rendu-l2-verte.html'), '--rendu', '--json-only'], {
+        encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, USERPROFILE: dossierHome, HOME: dossierHome, PYTHONUTF8: '1', FORGE_ROOT: forgeRoot, FORGE_DESIGN_ROOT: '', FAUX_RENDU_MANQUE: '' },
+      });
+      let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+      return { code: r.status, json };
+    };
+    const rendus = j => (j?.oracles || []).filter(o => /^render_page/.test(o.oracle));
+    const installe = jouer(dossierVide);
+    if (rendus(installe.json).some(o => o.verdict === 'SKIP')) {
+      console.log(`  SKIP  outillage de rendu (Python avec playwright) indisponible : ${rendus(installe.json)[0]?.raison || ''}`);
+      sautes.push('render_page.py du dépôt en cours, de bout en bout');
+    } else {
+      const lignesNj = j => (j?.non_juge || []).filter(n => /^rendu joué par l'interpréteur /.test(n));
+      ligne(installe.code === 1 && installe.json?.verdict === 'FAIL' && lignesNj(installe.json).length === 1
+          && /render_page\.py de la copie installée/.test(lignesNj(installe.json)[0]) && lignesNj(installe.json)[0].includes(sous(dossierHome)),
+        `sens vert · aucun render_page.py sous $FORGE_ROOT : la copie installée (périmée) joue, comme avant, et le rapport le dit (obtenu ${installe.json?.verdict}, exit ${installe.code}, ${lignesNj(installe.json)[0]?.replace(/^.*render_page\.py/, 'render_page.py') || '—'})`);
+      const enDepot = jouer(dossierDepot);
+      ligne(enDepot.code === 0 && enDepot.json?.verdict === 'PASS' && lignesNj(enDepot.json).length === 1
+          && /render_page\.py du dépôt en cours \(\$FORGE_ROOT\)/.test(lignesNj(enDepot.json)[0]) && lignesNj(enDepot.json)[0].includes(sous(dossierDepot)),
+        `sens rouge · un render_page.py sous $FORGE_ROOT : il juge à la place de la copie installée périmée, PASS exit 0, et le rapport nomme le dépôt — l'ancien code rendait FAIL (obtenu ${enDepot.json?.verdict}, exit ${enDepot.code})`);
+    }
+  } finally {
+    fs.rmSync(maison, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 // TF-2473 (relevé du 12/11/2026 après TF-2461) — UNE CONSIGNE NE CITE PAS LE REPLI uv RETIRÉ, ET LE SKIP DIT LA COMMANDE QUI LE RÉPARE.
 // Un produit dont playwright vit dans son seul environnement uv rend SKIP au rendu tant qu'il ne pose pas $FORGE_DESIGN_PYTHON : le
 // message du manque nomme la variable ET la commande qui la pose, et aucune consigne de la forge ne renvoie plus au repli de TF-1674

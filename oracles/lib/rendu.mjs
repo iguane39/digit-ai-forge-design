@@ -24,9 +24,28 @@ export function interpreteursSousRacine(racine, plateforme = process.platform) {
     : [path.join(racine, '.venv', 'bin', 'python')];
 }
 
+/**
+ * TF-3149 — LE render_page.py JUGÉ EST CELUI DU DÉPÔT EN COURS QUAND IL EXISTE, LA COPIE INSTALLÉE SINON. Le chemin était fixé sur
+ * `~/.claude/skills/…` : une branche qui change render_page.py n'était pas jugée par la critique de rendu avant propagation de
+ * ses changements dans la copie installée (agent n8, campagne du 07/12/2026). Ordre de recherche, le premier fichier présent gagne :
+ *   1. `<racine jugée>/.claude/skills/digit-ai-page-html/scripts/render_page.py` (la racine de détection : `--racine`, `$FORGE_DESIGN_ROOT`) ;
+ *   2. `<$FORGE_ROOT>/.claude/skills/digit-ai-page-html/scripts/render_page.py` ;
+ *   3. la copie installée sous `~/.claude/skills/`.
+ * Le choix ne lit jamais le dossier courant (TF-2461). Décision pure, existence injectée : la recette la joue sans rien installer.
+ * Rend { chemin, via: 'depot' | 'installee', lieu } ; `lieu` dit laquelle des trois a servi, le rapport le cite.
+ */
+export function choisirRenderPage({ racine = null, forgeRoot = null, home = os.homedir(), existe = fs.existsSync } = {}) {
+  const sous = base => path.join(base, '.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py');
+  for (const [lieu, base] of [['racine jugée', racine], ['$FORGE_ROOT', forgeRoot]]) {
+    if (base && existe(sous(base))) return { chemin: sous(base), via: 'depot', lieu };
+  }
+  return { chemin: sous(home), via: 'installee', lieu: 'copie installée' };
+}
+
 export function detecterOutillageRendu({ env = process.env, racine = env.FORGE_DESIGN_ROOT || path.resolve(ICI, '..', '..') } = {}) {
   const home = os.homedir();
-  const renderPage = path.join(home, '.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py');
+  const choixRenderPage = choisirRenderPage({ racine, forgeRoot: (env.FORGE_ROOT || '').trim() || null, home });
+  const renderPage = choixRenderPage.chemin;
   const oracleA11y = path.join(home, '.claude', 'skills', 'quality-oracles', 'scripts', 'oracle-a11y.py');
   const manques = [];
   if (!fs.existsSync(renderPage)) manques.push(`render_page.py introuvable (${renderPage})`);
@@ -47,7 +66,7 @@ export function detecterOutillageRendu({ env = process.env, racine = env.FORGE_D
     racineForge: racine,
   });
   manques.push(...choix.manques);
-  return { ok: manques.length === 0, manques, python: choix.python, executable: choix.executable || choix.python, via: choix.via, renderPage, oracleA11y };
+  return { ok: manques.length === 0, manques, python: choix.python, executable: choix.executable || choix.python, via: choix.via, renderPage, renderPageVia: choixRenderPage.via, renderPageLieu: choixRenderPage.lieu, oracleA11y };
 }
 
 /**
@@ -58,7 +77,9 @@ export function detecterOutillageRendu({ env = process.env, racine = env.FORGE_D
 export function direInterpreteur(outillage) {
   if (!outillage || !outillage.python) return null;
   const lieu = { variable: 'désigné par $FORGE_DESIGN_PYTHON', PATH: 'trouvé dans le PATH', racine: 'trouvé sous la racine de la forge (.venv)' }[outillage.via] || outillage.via;
-  return `rendu joué par l'interpréteur ${outillage.executable || outillage.python} (${lieu})`;
+  // TF-3149 : le render_page.py qui a joué est dit sur la même ligne (une seule ligne « rendu joué par… » par rapport, tous les oracles de rendu la portent).
+  const rp = outillage.renderPageVia ? `, render_page.py ${outillage.renderPageVia === 'depot' ? `du dépôt en cours (${outillage.renderPageLieu})` : 'de la copie installée'} : ${outillage.renderPage}` : '';
+  return `rendu joué par l'interpréteur ${outillage.executable || outillage.python} (${lieu})${rp}`;
 }
 
 /**
