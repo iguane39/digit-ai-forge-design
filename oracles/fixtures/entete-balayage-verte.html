@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixture verte - en-tête qui tient à toutes les largeurs du balayage</title>
+<!--
+  Fixture VERTE de oracle-entete-balayage (TF-3152). Le même en-tête que la rouge (logo, neuf entrées de navigation, deux actions), mais qui se replie
+  AVANT de manquer de place : la navigation complète ne s'affiche qu'à partir de 1400 px, là où elle tient avec marge ; en dessous, un bouton « Menu » la remplace.
+  Le logo ne rétrécit jamais (flex: none), l'en-tête garde une ligne de 66 px à toutes les largeurs de 1024 à 1920 px.
+  Elle porte aussi les trois choses que le juge ne doit PAS confondre avec un défaut :
+    - une sous-navigation à défilement horizontal voulu (overflow-x: auto), plus large que la fenêtre ;
+    - un sous-menu replié sous l'en-tête (visibility: hidden : ses liens existent, ils ne se voient pas) ;
+    - un lien d'évitement placé hors de l'écran (position: absolute, à gauche).
+  Mesuré le 07/12/2026 : render_page.py (V1) relève, à 390 px, les liens de la sous-navigation qui sortent de la fenêtre, alors qu'elle défile. La fixture ne sert
+  qu'à ce juge-ci, jamais à une critique complète.
+-->
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; color: #1c2430; background: #f6f8fb; }
+  .evitement { position: absolute; left: -9999px; top: 0; }
+  .entete { position: relative; display: flex; align-items: center; gap: 16px; padding: 12px 24px; background: #fff; border-bottom: 1px solid #d4dbe5; }
+  .logo { display: block; flex: none; line-height: 0; }
+  .logo-img { display: block; width: 200px; height: 40px; }
+  nav.principale { display: none; flex: none; }
+  nav.principale a { display: block; flex: none; width: 88px; padding: 8px 0; text-align: center; color: #1c2430; text-decoration: none; }
+  .actions { display: flex; flex: none; gap: 8px; margin-left: auto; }
+  .actions button { font: inherit; padding: 6px 14px; border: 1px solid #9aa8bb; border-radius: 6px; background: #fff; }
+  .sous-menu { position: absolute; top: 100%; right: 24px; width: 320px; padding: 12px; background: #fff; visibility: hidden; }
+  .sous-nav { display: flex; gap: 8px; max-width: 100%; overflow-x: auto; padding: 8px 24px; background: #eef2f8; }
+  .sous-nav a { flex: none; width: 140px; color: #1c2430; }
+  main { padding: 24px; max-width: 70ch; }
+  @media (min-width: 1400px) { nav.principale { display: flex; } .burger { display: none; } }
+  @media (max-width: 700px) { .logo-img { width: 120px; } .actions button:not(.burger) { display: none; } }
+</style>
+</head>
+<body>
+<a class="evitement" href="#contenu">Aller au contenu</a>
+<header class="entete">
+  <a class="logo" href="#accueil"><img class="logo-img" alt="Atelier Delta" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='40'><rect width='200' height='40' rx='6' fill='%232a4d8f'/></svg>"></a>
+  <nav class="principale" aria-label="Principale">
+    <a href="#a">Tableau</a><a href="#b">Dossiers</a><a href="#c">Contacts</a><a href="#d">Agenda</a><a href="#e">Factures</a>
+    <a href="#f">Rapports</a><a href="#g">Équipe</a><a href="#h">Réglages</a><a href="#i">Aide</a>
+  </nav>
+  <div class="actions"><button type="button" class="burger" aria-label="Ouvrir le menu">Menu</button><button type="button">Aide</button><button type="button">Compte</button></div>
+  <div class="sous-menu" id="sous-menu"><a href="#x">Profil</a></div>
+</header>
+<nav class="sous-nav" aria-label="Rubriques">
+  <a href="#r1">Rubrique un</a><a href="#r2">Rubrique deux</a><a href="#r3">Rubrique trois</a><a href="#r4">Rubrique quatre</a><a href="#r5">Rubrique cinq</a>
+  <a href="#r6">Rubrique six</a><a href="#r7">Rubrique sept</a><a href="#r8">Rubrique huit</a><a href="#r9">Rubrique neuf</a><a href="#r10">Rubrique dix</a>
+</nav>
+<main id="contenu">
+  <h1>Tableau de bord</h1>
+  <p>Un en-tête qui se replie avant de manquer de place.</p>
+</main>
+</body>
+</html>

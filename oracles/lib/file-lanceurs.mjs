@@ -26,7 +26,7 @@ export const ATTENTE_MAX_PAR_DEFAUT_S = 1800;
 /** Les oracles de la forge qui démarrent un navigateur : ceux que la file garde (render_page.py et oracle-a11y.py sont gardés à part). */
 export const ORACLES_NAVIGATEUR = new Set([
   'oracle-contraste-series.mjs', 'oracle-effets-controles.mjs', 'oracle-erreurs-formulaire.mjs', 'oracle-exploitabilite.mjs',
-  'oracle-fidelite-maquette.mjs', 'oracle-fluidite.mjs', 'oracle-navigation-servie.mjs',
+  'oracle-fidelite-maquette.mjs', 'oracle-fluidite.mjs', 'oracle-navigation-servie.mjs', 'oracle-entete-balayage.mjs',
 ]);
 
 const entier = (v, defaut) => { const t = String(v ?? '').trim(); if (t === '') return defaut; const n = Number(t); return Number.isInteger(n) && n >= 0 ? n : defaut; };

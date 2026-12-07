@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixture rouge - en-tête qui casse entre deux largeurs de la grille</title>
+<!--
+  Fixture ROUGE de oracle-entete-balayage (TF-3152). Le cas du 07/12/2026 (Produit-82, RT-171) : un en-tête propre aux largeurs de la grille de rendu
+  (3840, 2560, 1920, 1440, 1024, 768, 390), cassé ENTRE elles. Trois défauts, chacun à une plage de largeurs que la grille ne pose pas :
+    EB1  de 1208 à 1320 px, la navigation garde 112 px par entrée : 9 entrées, l'en-tête déborde de la fenêtre ; à 1321 px les entrées passent à 88 px et tout tient ;
+    EB3  de 1321 à 1440 px, la navigation garde 1000 px, et le logo, seul élément qui rétrécit, tombe de 200 à 40 px (la moitié de sa largeur : bloquant) ;
+    EB2  de 1481 à 1560 px, l'en-tête passe à la ligne et la navigation s'empile en colonne : l'en-tête mange plus de trois fois sa hauteur.
+  Aux largeurs 1920, 1440, 1024 de la grille, il est sain : la grille de rendu le jugeait PASS. À 1920 px (référence du balayage), une seule ligne de 66 px.
+-->
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; color: #1c2430; background: #f6f8fb; }
+  .entete { display: flex; align-items: center; gap: 16px; padding: 12px 24px; background: #fff; border-bottom: 1px solid #d4dbe5; }
+  .logo { display: block; flex: none; line-height: 0; }
+  .logo-img { display: block; width: 200px; max-width: 100%; height: 40px; }
+  nav.principale { display: flex; flex: none; gap: 0; }
+  nav.principale a { display: block; flex: none; width: 88px; padding: 8px 0; text-align: center; color: #1c2430; text-decoration: none; }
+  .actions { display: flex; flex: none; gap: 8px; margin-left: auto; }
+  .actions button { font: inherit; padding: 6px 14px; border: 1px solid #9aa8bb; border-radius: 6px; background: #fff; }
+  .burger { display: none; }
+  main { padding: 24px; max-width: 70ch; }
+  /* sous 1208 px : le menu se replie, l'en-tête est sain */
+  @media (max-width: 1207px) { nav.principale { display: none; } .burger { display: inline-block; } }
+  @media (max-width: 700px) { .logo-img { width: 120px; } .actions button:not(.burger) { display: none; } }
+  /* EB1 : 1208 à 1320 px — 9 entrées de 112 px, soit 1008 px de navigation, plus le logo et les actions : plus que la fenêtre */
+  @media (min-width: 1208px) and (max-width: 1320px) { nav.principale a { width: 112px; } }
+  /* EB3 : 1321 à 1440 px — la navigation garde 1000 px, le logo absorbe tout le manque */
+  @media (min-width: 1321px) and (max-width: 1440px) {
+    .logo { flex: 0 1 auto; min-width: 0; }
+    nav.principale { width: 1000px; }
+    nav.principale a { width: auto; flex: 1 1 0; }
+  }
+  /* EB2 : 1481 à 1560 px — l'en-tête passe à la ligne, la navigation s'empile */
+  @media (min-width: 1481px) and (max-width: 1560px) {
+    .entete { flex-wrap: wrap; }
+    nav.principale { flex-direction: column; width: 100%; order: 3; }
+    nav.principale a { width: 100%; text-align: left; padding: 14px 0; }
+  }
+</style>
+</head>
+<body>
+<header class="entete">
+  <a class="logo" href="#accueil"><img class="logo-img" alt="Atelier Delta" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='40'><rect width='200' height='40' rx='6' fill='%232a4d8f'/></svg>"></a>
+  <nav class="principale" aria-label="Principale">
+    <a href="#a">Tableau</a><a href="#b">Dossiers</a><a href="#c">Contacts</a><a href="#d">Agenda</a><a href="#e">Factures</a>
+    <a href="#f">Rapports</a><a href="#g">Équipe</a><a href="#h">Réglages</a><a href="#i">Aide</a>
+  </nav>
+  <div class="actions"><button type="button" class="burger" aria-label="Ouvrir le menu">Menu</button><button type="button">Aide</button><button type="button">Compte</button></div>
+</header>
+<main>
+  <h1>Tableau de bord</h1>
+  <p>Un en-tête qui tient à 1920, 1440 et 1024 px, et casse entre elles.</p>
+</main>
+</body>
+</html>

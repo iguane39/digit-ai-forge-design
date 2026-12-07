@@ -28,7 +28,9 @@ et l'oracle refuse de l'écrire dans ce dossier. Sur une URL, `--etat-session` e
 
 Nécessite le même outillage que `--rendu` de `run-oracles-design.mjs` : Python,
 `playwright` (`pip install playwright && playwright install chromium`) et
-`render_page.py` de `digit-ai-page-html` au chemin canonique
+`render_page.py` de `digit-ai-page-html` : celui du dépôt en cours quand il existe
+(`<racine>/.claude/skills/digit-ai-page-html/scripts/render_page.py`, sous la racine
+jugée puis sous `$FORGE_ROOT`, TF-3149), sinon la copie installée au chemin canonique
 `~/.claude/skills/digit-ai-page-html/scripts/render_page.py`. Outillage absent ⇒
 `SKIP` motivé, jamais une erreur ni un `PASS` par défaut.
 
