@@ -74,6 +74,14 @@ déclare — jamais de conformité jugée sans référentiel.
    plaçait dans l'inspecteur, entre deux liens ; `render_page`, `oracle-exploitabilite` et la comparaison des 6 écrans à la maquette
    étaient au vert, le porteur l'a vu à l'œil. La fidélité à la maquette compte des régions (une navigation vaut 1) : ce juge lit ce
    que la navigation contient.
+   **Les en-têtes entre deux largeurs** (TF-3152, TF-3159) : `oracle-entete-balayage` (EB1–EB3) balaie chaque en-tête et barre de
+   navigation de 1024 à 1600 px par pas de 16 px (`--pas-balayage 8` pour un pas plus fin), contre une référence prise à 1920 px.
+   EB1 relève un débordement horizontal de l'en-tête (bloquant) ; EB2 un en-tête qui s'empile, hauteur double de la référence
+   (avertissement) ou triple (bloquant) ; EB3 un logo comprimé, largeur sous les trois quarts de la référence (avertissement) ou
+   sous la moitié (bloquant). Un défilement horizontal voulu n'est pas un débordement. Il se joue d'office sous `--rendu` et sur
+   chaque `--instance`, seul par `--oracle entete-balayage` ; sinon il est dit SANS OBJET. Coût mesuré le 07/12/2026 sous charge :
+   environ 5,6 s par page au pas de 16, 8,7 s au pas de 8. *Mesure qui l'impose* : un en-tête débordait de 1208 à 1320 px sur
+   9 rôles d'un produit alors que la grille de rendu, de 3840 à 390 px, le jugeait PASS.
 4. **Rendu réel** : `run-oracles-design.mjs <page> --rendu --tokens <tokens-reference>` sur les
    pages clés du produit (ou `render_page.py` contre l'instance servie), **deux thèmes**, tous
    breakpoints — V1 débordements, V2 contraste, V4 chevauchements, a11y. **Une page d'application se joue avec
