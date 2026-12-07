@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fixture verte — oracle-contraste-series, boîtes de nœud</title>
+<!-- provenance : TF-3156 (décision R-58 du 07/12/2026). Un schéma d'architecture dans un <svg role="img"> : trois boîtes de nœud, chacune un
+     <rect> à remplissage pastel (de 1,05:1 à 1,15:1 sur le fond #F7F8FA) qui PORTE du texte, deux avec un trait sombre, la troisième avec un
+     trait pastel comme l'exemple de référence de digit-ai-schemas ; plus une vraie barre de série pleine (#1D4ED8, 6,1:1 au moins). Avant
+     TF-3156, CS1 accusait les trois remplissages pastel (faux positifs). Après, les boîtes ne sont plus jugées comme séries, la barre l'est
+     et tient 3:1. Attendu : PASS, exit 0, 3 boîtes de nœud comptées au non_juge. -->
+<style>
+  :root { --page: #F7F8FA; --texte: #111827; }
+  body { margin: 0; padding: 24px; background: var(--page); color: var(--texte); font-family: sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  svg { display: block; width: 520px; height: 240px; }
+  .noeud rect { stroke-width: 1.4; }
+  .n-ambre rect { fill: #FEF3C7; stroke: #92400E; }
+  .n-bleu rect { fill: #DBEAFE; stroke: #1E3A8A; }
+  .n-violet rect { fill: #EDE9FE; stroke: #C4B5FD; }
+  .noeud text { fill: var(--texte); font-size: 12px; }
+  .barre { fill: #1D4ED8; }
+</style>
+</head>
+<body>
+  <h1>Chaîne de traitement</h1>
+  <figure style="margin:0">
+    <svg role="img" aria-label="Trois étapes et un volume traité" viewBox="0 0 520 240">
+      <g class="noeud n-ambre"><rect x="10" y="10" width="150" height="70" rx="8"/><text x="85" y="50" text-anchor="middle">Dépôt source</text></g>
+      <g class="noeud n-bleu"><rect x="185" y="10" width="150" height="70" rx="8"/><text x="260" y="50" text-anchor="middle">Pipeline</text></g>
+      <g class="noeud n-violet"><rect x="360" y="10" width="150" height="70" rx="8"/><text x="435" y="50" text-anchor="middle">Registre</text></g>
+      <rect class="barre" x="60" y="110" width="120" height="120"/>
+    </svg>
+  </figure>
+</body>
+</html>
