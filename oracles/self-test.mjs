@@ -1277,6 +1277,18 @@ const CAS = [
     verte: [fx('navigation-servie-verte.html'), '--maquette', fx('navigation-servie-maquette.html')],
     rouge: [fx('navigation-servie-rouge.html'), '--maquette', fx('navigation-servie-maquette.html'), '--admettre-entree', 'Statistiques=court'],
   },
+  {
+    // TF-3152 (07/12/2026, retour de Produit-82, RT-171) — UN EN-TÊTE SE JUGE À TOUTES LES LARGEURS DE 1024 À 1600 px, PAS SEULEMENT À CELLES DE LA GRILLE. Un en-tête
+    // débordait de 1208 à 1320 px sur 9 rôles alors que la critique, à sa grille de rendu (3840, 2560, 1920, 1440, 1024, 768, 390), le jugeait PASS ; au-dessus, il se
+    // comprimait sans qu'aucun juge le relève. La verte est un en-tête qui se replie avant de manquer de place, avec une sous-navigation à défilement voulu, un sous-menu
+    // caché et un lien d'évitement hors écran (rien de cela n'est un défaut) ; la rouge casse en trois plages que la grille ne pose pas : EB1 de 1208 à 1320 px, EB3 de 1321
+    // à 1440 px, EB2 de 1481 à 1560 px. Les seuils, les deux pas, les portes et le point d'entrée se jouent au bloc dédié plus bas.
+    rendu: true,
+    oracle: 'oracle-entete-balayage.mjs',
+    regles: ['EB1', 'EB2', 'EB3'],
+    verte: [fx('entete-balayage-verte.html')],
+    rouge: [fx('entete-balayage-rouge.html')],
+  },
 ];
 
 const OUTILLAGE_RENDU = detecterOutillageRendu();
@@ -1950,6 +1962,225 @@ for (const cas of CAS) {
         `--rendu · variable posée sur un chemin absent : SKIP motivé sur cette seule entrée, jamais un autre interpréteur (obtenu ${sk?.verdict})`);
     } finally {
       fs.rmSync(dossier, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }
+}
+
+// TF-3149 (campagne du 07/12/2026, décision R-58) — run-oracles-design JUGE LE render_page.py DU DÉPÔT EN COURS QUAND IL EXISTE, LA COPIE
+// INSTALLÉE SINON, ET LE RAPPORT DIT LAQUELLE. Le chemin était fixé sur ~/.claude/skills/… : une branche qui change render_page.py n'était
+// pas jugée par la critique de rendu avant propagation. Sens rouge : un render_page.py sous la racine jugée ou sous $FORGE_ROOT gagne sur la
+// copie installée (l'ancien code rendait toujours la copie installée) ; sens vert : sans copie dans un dépôt, la copie installée sert, comme avant.
+// De bout en bout, la copie installée est un faux qui manque la capture de 390 px : seul le render_page.py du dépôt, sain, rend PASS.
+{
+  console.log(String.fromCharCode(10) + 'lib/rendu.mjs choisirRenderPage (TF-3149) — le render_page.py du dépôt en cours, la copie installée sinon, le rapport le dit');
+  const { choisirRenderPage, direInterpreteur } = await import('./lib/rendu.mjs');
+  const sous = b => path.join(b, '.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py');
+  const home = path.join(os.tmpdir(), 'faux-home-3149');
+  const depot = path.join(os.tmpdir(), 'faux-depot-3149');
+  const parc = path.join(os.tmpdir(), 'faux-parc-3149');
+  const existent = (...bases) => p => bases.some(b => p === sous(b));
+  const r1 = choisirRenderPage({ racine: depot, forgeRoot: parc, home, existe: existent(depot, parc, home) });
+  ligne(r1.via === 'depot' && r1.chemin === sous(depot) && r1.lieu === 'racine jugée',
+    `sens rouge · un render_page.py sous la racine jugée, sous $FORGE_ROOT et installé : celui de la racine jugée gagne (obtenu ${r1.via}, ${r1.chemin})`);
+  const r2 = choisirRenderPage({ racine: depot, forgeRoot: parc, home, existe: existent(parc, home) });
+  ligne(r2.via === 'depot' && r2.chemin === sous(parc) && r2.lieu === '$FORGE_ROOT',
+    `sens rouge · pas de render_page.py sous la racine jugée mais un sous $FORGE_ROOT : celui-là gagne sur la copie installée (obtenu ${r2.via}, ${r2.chemin})`);
+  const r3 = choisirRenderPage({ racine: depot, forgeRoot: parc, home, existe: existent(home) });
+  ligne(r3.via === 'installee' && r3.chemin === sous(home) && r3.lieu === 'copie installée',
+    `sens vert · aucun render_page.py dans un dépôt : la copie installée sert, comme avant (obtenu ${r3.via}, ${r3.chemin})`);
+  const r4 = choisirRenderPage({ racine: depot, forgeRoot: null, home, existe: existent(depot) });
+  ligne(r4.via === 'depot' && r4.chemin === sous(depot) && choisirRenderPage({ racine: null, forgeRoot: null, home, existe: () => false }).via === 'installee',
+    '$FORGE_ROOT non posée : la racine jugée suffit ; ni racine ni $FORGE_ROOT : la copie installée, sans erreur');
+  const dit = direInterpreteur({ python: 'python', executable: 'C:/reel/python.exe', via: 'PATH', renderPage: sous(depot), renderPageVia: 'depot', renderPageLieu: 'racine jugée' });
+  const ditInstalle = direInterpreteur({ python: 'python', executable: 'C:/reel/python.exe', via: 'PATH', renderPage: sous(home), renderPageVia: 'installee', renderPageLieu: 'copie installée' });
+  ligne(/render_page\.py du dépôt en cours \(racine jugée\)/.test(dit) && dit.includes(sous(depot)) && /render_page\.py de la copie installée/.test(ditInstalle) && ditInstalle.includes(sous(home)),
+    'le non_juge dit quel render_page.py a joué (dépôt en cours ou copie installée) et son chemin, sur la ligne qui nomme déjà l\'interpréteur');
+
+  const maison = fs.mkdtempSync(path.join(os.tmpdir(), 'render-page-depot-'));
+  try {
+    const poser = (base, source, cible, transformer = t => t) => {
+      const dest = path.join(base, ...cible);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, transformer(fs.readFileSync(fx(source), 'utf8')), 'utf8');
+    };
+    const dossierHome = path.join(maison, 'home'); const dossierDepot = path.join(maison, 'depot'); const dossierVide = path.join(maison, 'vide');
+    fs.mkdirSync(dossierVide);
+    const CIBLE_RP = ['.claude', 'skills', 'digit-ai-page-html', 'scripts', 'render_page.py'];
+    // La copie INSTALLÉE est périmée : elle manque la capture de 390 px (le faux lit FAUX_RENDU_MANQUE, ici forcé à 390). Celle du dépôt est saine.
+    poser(dossierHome, 'faux-render-page.py', CIBLE_RP, t => t.replace('manque = largeurs_de("FAUX_RENDU_MANQUE")', 'manque = largeurs_de("FAUX_RENDU_MANQUE") | {390}'));
+    poser(dossierHome, 'faux-oracle-a11y.py', ['.claude', 'skills', 'quality-oracles', 'scripts', 'oracle-a11y.py']);
+    poser(dossierDepot, 'faux-render-page.py', CIBLE_RP);
+    const jouer = forgeRoot => {
+      const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), fx('rendu-l2-verte.html'), '--rendu', '--json-only'], {
+        encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, USERPROFILE: dossierHome, HOME: dossierHome, PYTHONUTF8: '1', FORGE_ROOT: forgeRoot, FORGE_DESIGN_ROOT: '', FAUX_RENDU_MANQUE: '' },
+      });
+      let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+      return { code: r.status, json };
+    };
+    const rendus = j => (j?.oracles || []).filter(o => /^render_page/.test(o.oracle));
+    const installe = jouer(dossierVide);
+    if (rendus(installe.json).some(o => o.verdict === 'SKIP')) {
+      console.log(`  SKIP  outillage de rendu (Python avec playwright) indisponible : ${rendus(installe.json)[0]?.raison || ''}`);
+      sautes.push('render_page.py du dépôt en cours, de bout en bout');
+    } else {
+      const lignesNj = j => (j?.non_juge || []).filter(n => /^rendu joué par l'interpréteur /.test(n));
+      ligne(installe.code === 1 && installe.json?.verdict === 'FAIL' && lignesNj(installe.json).length === 1
+          && /render_page\.py de la copie installée/.test(lignesNj(installe.json)[0]) && lignesNj(installe.json)[0].includes(sous(dossierHome)),
+        `sens vert · aucun render_page.py sous $FORGE_ROOT : la copie installée (périmée) joue, comme avant, et le rapport le dit (obtenu ${installe.json?.verdict}, exit ${installe.code}, ${lignesNj(installe.json)[0]?.replace(/^.*render_page\.py/, 'render_page.py') || '—'})`);
+      const enDepot = jouer(dossierDepot);
+      ligne(enDepot.code === 0 && enDepot.json?.verdict === 'PASS' && lignesNj(enDepot.json).length === 1
+          && /render_page\.py du dépôt en cours \(\$FORGE_ROOT\)/.test(lignesNj(enDepot.json)[0]) && lignesNj(enDepot.json)[0].includes(sous(dossierDepot)),
+        `sens rouge · un render_page.py sous $FORGE_ROOT : il juge à la place de la copie installée périmée, PASS exit 0, et le rapport nomme le dépôt — l'ancien code rendait FAIL (obtenu ${enDepot.json?.verdict}, exit ${enDepot.code})`);
+    }
+  } finally {
+    fs.rmSync(maison, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// TF-3152 (campagne du 07/12/2026, décision R-58) — LE BALAYAGE FIN DES EN-TÊTES, À L'UNITÉ PUIS DE BOUT EN BOUT. Le 07/12/2026, un en-tête débordait de 1208 à 1320 px
+// sur 9 rôles alors que la critique, à sa grille de rendu (3840 à 390 px), le jugeait PASS ; au-dessus, il se comprimait (666 px de haut, logo à 40 px) sans juge pour le
+// relever. Ce bloc joue lib/entete-balayage.mjs sur des mesures écrites à la main (le pas, les intervalles, les seuils d'EB1, EB2 et EB3, aux deux sens, sans navigateur),
+// puis oracle-entete-balayage sur la fixture rouge — celle que la grille de rendu juge PASS, mesuré ici même — et jusque dans run-oracles-design.
+{
+  console.log(String.fromCharCode(10) + 'lib/entete-balayage.mjs (TF-3152) — le balayage fin des en-têtes, les seuils d\'EB1, EB2 et EB3, aux deux sens');
+  const { largeursDuBalayage, intervalles, direIntervalles, jugerBalayage, SEUILS } = await import('./lib/entete-balayage.mjs');
+  const g16 = largeursDuBalayage(16); const g8 = largeursDuBalayage(8);
+  ligne(g16.length === 37 && g16[0] === 1024 && g16[36] === 1600 && g8.length === 73 && g8[0] === 1024 && g8[72] === 1600
+      && [5, 7, 17, 0, 1.5, NaN, '16'].every(p => largeursDuBalayage(p) === null) && largeursDuBalayage(8)[1] === 1032 && largeursDuBalayage(12).at(-1) === 1600,
+    `le balayage va de 1024 à 1600 px par pas de 16 (37 largeurs) ou de 8 (73) ; un pas hors de 8 à 16 est refusé, jamais corrigé en silence (obtenu ${g16.length} et ${g8.length} largeurs)`);
+  const suites = intervalles([1216, 1232, 1248, 1280, 1600, 1216], g16);
+  ligne(JSON.stringify(suites) === '[[1216,1232,1248],[1280],[1600]]' && direIntervalles(suites) === 'de 1216 à 1248 px, 1280 px, 1600 px',
+    `les largeurs consécutives de la grille forment un intervalle, une largeur isolée reste seule (obtenu ${direIntervalles(suites)})`);
+
+  const REF = 1920;
+  // Un en-tête (i 0) qui porte une navigation (i 1) et un logo ; `f(largeur)` écrit ce que le navigateur mesurerait à cette largeur.
+  const mesure = (grille, f, avecRef = true) => [...grille, ...(avecRef ? [REF] : [])].map(largeur => ({ largeur, mesures: { vw: largeur, elements: f(largeur) } }));
+  const sain = l => [
+    { i: 0, nom: 'header.entete', anc: -1, h: 66, l, debord: 0, defile: false, logo: { nom: 'Atelier', l: 200, h: 40 } },
+    { i: 1, nom: 'nav.principale', anc: 0, h: 37, l: 800, debord: 0, defile: false, logo: null },
+  ];
+  const juger = (grille, f, pas, avecRef) => jugerBalayage(mesure(grille, f, avecRef), { grille, reference: REF, pas });
+  const regles = r => r.constats.map(c => `${c.regle}:${c.sev}`).join(' ');
+  const vert = juger(g16, sain, 16);
+  ligne(vert.constats.length === 0 && vert.compte.elements === 2 && vert.compte.largeurs_mesurees === 37,
+    `sens vert · un en-tête sain à toutes les largeurs (66 px, logo de 200 px, aucun dépassement) : aucun constat (obtenu ${regles(vert) || 'aucun'})`);
+
+  // EB1 — le cas du 07/12/2026 : l'en-tête et sa navigation débordent de 1208 à 1320 px.
+  const debordeDe1208a1320 = l => sain(l).map(e => (l >= 1208 && l <= 1320 ? { ...e, debord: e.i === 0 ? 207 : 40 } : e));
+  const eb8 = juger(g8, debordeDe1208a1320, 8);
+  ligne(regles(eb8) === 'EB1:bloquant' && JSON.stringify(eb8.constats[0].extra.intervalles) === '[[1208,1320]]' && eb8.constats[0].largeurs.length === 15
+      && /header\.entete \(dont : nav\.principale\) DÉBORDE à 15 largeur\(s\) sur 73 du balayage \(pas 8 px\) : de 1208 à 1320 px, jusqu'à 207 px/.test(eb8.constats[0].msg),
+    `sens rouge · EB1 · un débordement de 1208 à 1320 px est relevé par intervalle EXACT au pas de 8, une seule fois pour l'en-tête et sa navigation (obtenu ${regles(eb8)}, ${eb8.constats[0]?.msg.slice(0, 140)})`);
+  const eb16 = juger(g16, debordeDe1208a1320, 16);
+  ligne(regles(eb16) === 'EB1:bloquant' && JSON.stringify(eb16.constats[0].extra.intervalles) === '[[1216,1312]]',
+    `sens rouge · EB1 · au pas de 16 le même débordement est relevé de 1216 à 1312 px : le pas borne la précision, et le rapport dit le pas (obtenu ${JSON.stringify(eb16.constats[0]?.extra.intervalles)})`);
+  const grilleDeRendu = [3840, 2560, 1920, 1440, 1024, 768, 390];
+  const surLaGrille = jugerBalayage(mesure(grilleDeRendu, debordeDe1208a1320), { grille: [1440, 1024], reference: REF, pas: 16 });
+  ligne(surLaGrille.constats.length === 0,
+    'sens vert · le même défaut, jugé aux seules largeurs de la grille de rendu (1440 et 1024 px) : aucun constat — c\'est le trou que le balayage ferme');
+  const sousSeuil = juger(g16, l => sain(l).map(e => ({ ...e, debord: l >= 1216 && l <= 1312 ? SEUILS.debord_px : e.debord })), 16);
+  const auSeuil = juger(g16, l => sain(l).map(e => ({ ...e, debord: l >= 1216 && l <= 1312 ? SEUILS.debord_px + 1 : e.debord })), 16);
+  ligne(sousSeuil.constats.length === 0 && regles(auSeuil) === 'EB1:bloquant',
+    `sens vert puis rouge · EB1 · un dépassement d'${SEUILS.debord_px} px (sous-pixel, arrondi) se tait, un de ${SEUILS.debord_px + 1} px se dit`);
+  const defile = juger(g16, l => sain(l).map(e => ({ ...e, debord: l >= 1216 && l <= 1312 ? 500 : 0, defile: l >= 1216 && l <= 1312 })), 16);
+  ligne(defile.constats.length === 0 && defile.compte.defilent > 0,
+    `sens vert · EB1 · un défilement horizontal voulu (overflow-x: auto) n'est pas un débordement, et il est compté (obtenu ${defile.compte.defilent} mesures)`);
+  const navSeule = juger(g16, l => sain(l).map(e => ({ ...e, debord: e.i === 1 && l >= 1216 && l <= 1232 ? 50 : 0 })), 16);
+  ligne(regles(navSeule) === 'EB1:bloquant' && navSeule.constats[0].element === 'nav.principale',
+    'sens rouge · EB1 · la navigation déborde à des largeurs où son en-tête ne déborde pas : elle est nommée seule (le conteneur ne la masque pas)');
+
+  // EB2 — l'en-tête qui s'empile, contre sa hauteur de référence (66 px).
+  const hautA = h => l => sain(l).map(e => (e.i === 0 && l >= 1488 && l <= 1552 ? { ...e, h } : e));
+  ligne(regles(juger(g16, hautA(129), 16)) === '' && regles(juger(g16, hautA(132), 16)) === 'EB2:avertissement' && regles(juger(g16, hautA(197), 16)) === 'EB2:avertissement'
+      && regles(juger(g16, hautA(198), 16)) === 'EB2:bloquant' && regles(juger(g16, hautA(522), 16)) === 'EB2:bloquant',
+    `EB2 · contre 66 px : 129 px (×1,95) se tait, 132 px (×2) est un avertissement, 198 px (×3, 132 px de plus) est bloquant, 522 px l'est aussi (obtenu ${[129, 132, 197, 198, 522].map(h => regles(juger(g16, hautA(h), 16)) || 'rien').join(' | ')})`);
+  const barreFine = juger(g16, l => [{ i: 0, nom: 'div.toolbar', anc: -1, h: l >= 1488 && l <= 1552 ? 45 : 20, l, debord: 0, defile: false, logo: null }], 16);
+  ligne(barreFine.constats.length === 0,
+    'sens vert · EB2 · une barre fine (20 px) qui passe à 45 px (×2,25, mais 25 px de plus) se tait : le double ne suffit pas, il faut aussi 64 px de plus');
+  const plusBasse = juger(g16, l => sain(l).map(e => (e.i === 0 ? { ...e, h: l >= 1488 && l <= 1552 ? 30 : 66 } : e)), 16);
+  ligne(plusBasse.constats.length === 0, 'sens vert · EB2 · un en-tête plus BAS que sa référence (il se replie en menu) n\'est pas jugé');
+
+  // EB3 — le logo comprimé, contre sa largeur de référence (200 px).
+  const logoA = lg => l => sain(l).map(e => (e.i === 0 && l >= 1328 && l <= 1376 ? { ...e, logo: { nom: 'Atelier', l: lg, h: 40 * lg / 200 } } : e));
+  ligne(regles(juger(g16, logoA(160), 16)) === '' && regles(juger(g16, logoA(149), 16)) === 'EB3:avertissement' && regles(juger(g16, logoA(101), 16)) === 'EB3:avertissement'
+      && regles(juger(g16, logoA(99), 16)) === 'EB3:bloquant' && regles(juger(g16, logoA(40), 16)) === 'EB3:bloquant',
+    `EB3 · contre 200 px : 160 px (80 %) se tait, 149 px (74,5 %) est un avertissement, 99 px (49,5 %) est bloquant, 40 px l'est aussi (le cas du 07/12/2026) (obtenu ${[160, 149, 101, 99, 40].map(w => regles(juger(g16, logoA(w), 16)) || 'rien').join(' | ')})`);
+  const sansLogo = juger(g16, l => sain(l).map(e => (e.i === 0 && l >= 1328 && l <= 1376 ? { ...e, logo: null } : e)), 16);
+  ligne(sansLogo.constats.length === 0, 'sens vert · EB3 · un logo non mesuré à une largeur (masqué, absent) n\'est pas jugé à cette largeur');
+
+  // Sans référence : un élément absent à la largeur de conception n'a rien contre quoi se juger.
+  const sansRef = juger(g16, l => sain(l).map(e => (e.i === 0 && l >= 1488 && l <= 1552 ? { ...e, h: 522 } : e)), 16, false);
+  ligne(sansRef.constats.length === 0 && sansRef.compte.sans_reference > 0,
+    `sens vert · EB2 et EB3 · sans mesure à ${REF} px, ni la hauteur ni le logo ne sont jugés, et le compte des mesures sans référence le dit (obtenu ${sansRef.compte.sans_reference})`);
+}
+
+// TF-3152, de bout en bout : un navigateur redimensionné de 1024 à 1600 px sur la fixture rouge, que la grille de rendu juge PASS (mesuré ici), puis le point d'entrée.
+{
+  console.log(String.fromCharCode(10) + 'oracle-entete-balayage (TF-3152) — la fixture que la grille de rendu juge PASS, le balayage et le point d\'entrée');
+  if (!OUTILLAGE_RENDU.ok) {
+    console.log(`  SKIP  outillage de rendu indisponible : ${OUTILLAGE_RENDU.manques.join(' ; ')}`);
+    sautes.push('oracle-entete-balayage (détail)');
+  } else {
+    const dossierEB = fs.mkdtempSync(path.join(os.tmpdir(), 'entete-balayage-'));
+    try {
+      const lancerEB = (page, ...plus) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'oracle-entete-balayage.mjs'), page, ...plus, '--json-only'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+        let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* sortie illisible : la ligne le dira */ }
+        return { code: r.status, json };
+      };
+      const f = (j, regle) => (j?.findings || []).filter(x => x.regle === regle);
+      const rouge = lancerEB(fx('entete-balayage-rouge.html'), '--pas', '8');
+      const eb1 = f(rouge.json, 'EB1'); const eb2 = f(rouge.json, 'EB2'); const eb3 = f(rouge.json, 'EB3');
+      ligne(rouge.code === 1 && rouge.json?.verdict === 'FAIL' && eb1.length === 1 && JSON.stringify(eb1[0].intervalles) === '[[1208,1320]]' && eb1[0].sev === 'bloquant',
+        `sens rouge · EB1 · au pas de 8, le débordement de la fixture est relevé de 1208 à 1320 px EXACTEMENT — le cas du 07/12/2026 (obtenu exit ${rouge.code}, ${JSON.stringify(eb1[0]?.intervalles)})`);
+      ligne(eb3.length === 1 && eb3[0].sev === 'bloquant' && eb3[0].intervalles?.[0]?.[0] >= 1321 && eb3[0].intervalles?.[0]?.[1] <= 1440 && eb3[0].logo_min_px < 100 && eb3[0].logo_reference_px === 200,
+        `sens rouge · EB3 · le logo qui tombe de 200 px à ${eb3[0]?.logo_min_px} px entre 1321 et 1440 px est relevé (obtenu ${JSON.stringify(eb3[0]?.intervalles)})`);
+      ligne(eb2.length === 1 && eb2[0].sev === 'bloquant' && eb2[0].intervalles?.[0]?.[0] >= 1481 && eb2[0].intervalles?.[0]?.[1] <= 1560 && eb2[0].hauteur_max_px > 400,
+        `sens rouge · EB2 · l'en-tête qui s'empile jusqu'à ${eb2[0]?.hauteur_max_px} px de haut entre 1481 et 1560 px est relevé (obtenu ${JSON.stringify(eb2[0]?.intervalles)})`);
+      ligne((rouge.json?.non_juge || []).some(n => /^mesuré : \d+ en-tête.*à 73 largeur\(s\) de 1024 à 1600 px \(pas 8 px\).*ms navigateur compris/.test(n)) && typeof rouge.json?.mesures?.duree_ms === 'number',
+        `le rapport dit ce qui a été mesuré, au pas choisi, et la durée de la mesure (${rouge.json?.mesures?.duree_ms} ms)`);
+
+      const vert = lancerEB(fx('entete-balayage-verte.html'));
+      ligne(vert.code === 0 && vert.json?.verdict === 'PASS' && (vert.json?.findings || []).every(x => x.sev === 'info') && vert.json?.mesures?.defilent > 0
+          && (vert.json?.findings || []).some(x => /^EB1–EB3 sans écart$/.test(x.msg)),
+        `sens vert · l'en-tête qui se replie à temps passe, avec sa sous-navigation à défilement voulu, son sous-menu caché et son lien hors écran (obtenu ${vert.json?.verdict}, ${vert.json?.mesures?.defilent} mesures de défilement voulu)`);
+
+      const pas5 = lancerEB(fx('entete-balayage-rouge.html'), '--pas', '5');
+      ligne(pas5.code === 2 && pas5.json?.verdict === 'SKIP' && /--pas 5 refusé : le pas du balayage est un entier de 8 à 16 px/.test((pas5.json?.non_juge || [])[0] || ''),
+        `sens rouge · un pas de 5 px est refusé, motivé, exit 2 — jamais corrigé en silence (obtenu exit ${pas5.code})`);
+      const minimale = path.join(dossierEB, 'minimale.html');
+      fs.writeFileSync(minimale, '<!DOCTYPE html>\n<html lang="fr"><head><meta charset="utf-8"><title>Page</title></head><body><main><h1>Titre</h1><p>Texte.</p></main></body></html>\n');
+      const sansEntete = lancerEB(minimale);
+      ligne(sansEntete.code === 2 && sansEntete.json?.verdict === 'SKIP' && /^aucun en-tête à juger/.test((sansEntete.json?.non_juge || [])[0] || '') && !(sansEntete.json?.findings || []).some(x => /sans écart/.test(x.msg)),
+        `sens rouge · une page sans en-tête ni barre de navigation : SKIP motivé, exit 2, jamais un PASS ni « sans écart » (obtenu exit ${sansEntete.code})`);
+
+      // Ce que la grille de rendu en dit : render_page, aux sept largeurs de corpus/grille-viewports.json, rend PASS sur la fixture rouge.
+      const brut = spawnSync(OUTILLAGE_RENDU.python, [OUTILLAGE_RENDU.renderPage, fx('entete-balayage-rouge.html'), '--widths', '3840,2560,1920,1440,1024,768,390', '--output', 'json', '--out', dossierEB],
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+      let grille = null; try { grille = JSON.parse(brut.stdout.trim()); } catch { /* illisible : la ligne le dira */ }
+      const bloquants = grille ? Object.values(grille.breakpoints || {}).reduce((s, b) => s + (b.blocking || 0), 0) : null;
+      ligne(grille?.verdict === 'PASS' && bloquants === 0,
+        `avant · la grille de rendu (3840, 2560, 1920, 1440, 1024, 768, 390) juge PASS la fixture que le balayage refuse : c'est le défaut du 07/12/2026 (obtenu ${grille?.verdict}, ${bloquants} bloquant)`);
+
+      // Le point d'entrée : seul, avec le pas passé à travers, puis sans rendu (SANS OBJET dit à voix haute).
+      const agreger = (...plus) => {
+        const r = spawnSync(process.execPath, [path.join(ici, 'run-oracles-design.mjs'), ...plus, '--json-only'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONUTF8: '1' } });
+        let json = null; try { json = JSON.parse(r.stdout.trim()); } catch { /* sortie illisible */ }
+        return { code: r.status, json, o: (json?.oracles || []).find(x => x.oracle === 'oracle-entete-balayage') };
+      };
+      const seul = agreger(fx('entete-balayage-rouge.html'), '--oracle', 'entete-balayage', '--pas-balayage', '8');
+      ligne(seul.code === 1 && seul.json?.verdict === 'FAIL' && seul.o?.verdict === 'FAIL' && (seul.json?.oracles || []).length === 1
+          && (seul.o?.findings || []).some(x => x.regle === 'EB1' && JSON.stringify(x.intervalles) === '[[1208,1320]]'),
+        `critique · --oracle entete-balayage --pas-balayage 8 : FAIL exit 1, le pas passe à travers jusqu'au juge, EB1 de 1208 à 1320 px, aucun autre juge joué (obtenu ${seul.json?.verdict}, ${(seul.json?.oracles || []).length} juge)`);
+      const sansRendu = agreger(fx('entete-balayage-rouge.html'));
+      ligne(!sansRendu.o && (sansRendu.json?.non_juge || []).some(n => /^oracle-entete-balayage : SANS OBJET — ni --rendu ni --instance/.test(n)),
+        'critique · sans --rendu ni --instance : le balayage n\'a pas lieu et le rapport le dit à voix haute (SANS OBJET), il ne se tait pas');
+      const instance = agreger(fx('entete-balayage-verte.html'), '--instance', fx('entete-balayage-rouge.html'), '--oracle', 'entete-balayage');
+      ligne(instance.code === 1 && instance.o?.verdict === 'FAIL' && (instance.o?.findings || []).some(x => x.regle === 'EB1'),
+        `critique · --instance : l'écran servi (la rouge) est balayé, pas le fichier (la verte) (obtenu ${instance.o?.verdict}, exit ${instance.code})`);
+    } finally {
+      fs.rmSync(dossierEB, { recursive: true, force: true, maxRetries: 5 });
     }
   }
 }

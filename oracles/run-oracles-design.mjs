@@ -106,6 +106,13 @@
 // SANS OBJET à voix haute. Le fait : un badge d'état « Mise en service 0/3 » a vécu 7 jours comme entrée du volet de navigation d'une page reprise d'une
 // maquette qui le plaçait dans l'inspecteur ; render_page, oracle-exploitabilite et la comparaison des 6 écrans à la maquette étaient au vert.
 //
+// TF-3152 — oracle-entete-balayage (EB1–EB3) : les en-têtes et barres de navigation (header de page, [role="banner"], nav, classes topbar, navbar, toolbar…) sont
+// mesurés à TOUTES les largeurs de 1024 à 1600 px, par pas de 16 px (`--pas-balayage <8 à 16>`), dans un seul navigateur, la fenêtre redimensionnée. EB1 : un
+// débordement horizontal à une largeur du balayage est un échec ; EB2 : un en-tête dont la hauteur atteint le double (avertissement) ou le triple (échec) de celle qu'il a à
+// 1920 px ; EB3 : un logo sous les trois quarts (avertissement) ou la moitié (échec) de sa largeur à 1920 px. Il se joue sur la page rendue par --rendu, sur chaque
+// --instance servie, ou seul (--oracle entete-balayage) ; sinon, ou sans en-tête reconnu, il est dit SANS OBJET à voix haute. Le fait : un en-tête débordait de 1208 à
+// 1320 px sur 9 rôles, et la critique, à sa grille de rendu (3840, 2560, 1920, 1440, 1024, 768, 390), le jugeait PASS.
+//
 // TF-3000 — des contrôles d'écran INCRÉMENTAUX. Une page dont l'EMPREINTE n'a pas bougé depuis son dernier verdict ne se rejuge pas : son PASS
 // est repris, et le rapport dit « verdict repris du <date> (empreinte inchangée) ». L'empreinte réunit le contenu de la page, les feuilles et
 // scripts locaux qu'elle charge (et la page servie de chaque --instance avec ses ressources de même origine), les fichiers que les options
@@ -202,7 +209,7 @@ const cible = args.find(a => !a.startsWith('--') && args[args.indexOf(a) - 1] !=
   && args[args.indexOf(a) - 1] !== '--type-page' && args[args.indexOf(a) - 1] !== '--origine'
   && args[args.indexOf(a) - 1] !== '--seuil-mm' && args[args.indexOf(a) - 1] !== '--pages-libres' && args[args.indexOf(a) - 1] !== '--statut-attendu'
   && args[args.indexOf(a) - 1] !== '--minimum' && args[args.indexOf(a) - 1] !== '--visibilite-selecteur' && args[args.indexOf(a) - 1] !== '--comparer-a'
-  && args[args.indexOf(a) - 1] !== '--largeur-unique'
+  && args[args.indexOf(a) - 1] !== '--largeur-unique' && args[args.indexOf(a) - 1] !== '--pas-balayage'
   && !OPTIONS_SITE_ET_COMPOSITION.includes(args[args.indexOf(a) - 1]));
 // TF-1687 — les instances alimentées, une par --instance (URL ou page rendue au volume réel).
 const instances = args.filter((a, i) => args[i - 1] === '--instance');
@@ -992,7 +999,7 @@ function passeFichier(fichier, { muet = false } = {}) {
   if (seul) {
     // TF-2043 : l'oracle de valeur affichée se joue HORS de cette passe (voir plus bas) — sur la copie
     // sans socle, dans le dossier temporaire, il ne retrouverait pas la déclaration voisine de la page.
-    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series' || seul === 'effets-controles' || seul === 'navigation-servie') return [];
+    if (seul === 'valeur-affichee' || seul === 'composition' || seul === 'charte-application' || seul === 'fidelite-maquette' || seul === 'contraste-series' || seul === 'effets-controles' || seul === 'navigation-servie' || seul === 'entete-balayage') return [];
     const script = `oracle-${seul}.mjs`;
     const avecTokens = ['oracle-tokens.mjs', 'oracle-declencheurs.mjs', 'oracle-surcouche.mjs', 'oracle-perceptibilite.mjs', 'oracle-bascule.mjs'].includes(script);
     return [lancer(script, [fichier, ...(avecTokens && opt('--tokens') ? ['--tokens', opt('--tokens')] : []), ...(SUIT_LES_FEUILLES.includes(script) ? baseDesFeuilles : []), ...(script === 'oracle-bascule.mjs' ? optCapture : [])])];
@@ -1404,6 +1411,33 @@ if (!seul || seul === 'navigation-servie') {
   } else {
     sansObjet.push('oracle-navigation-servie : SANS OBJET — ni --rendu, ni --instance, ni --fidele-a : la liste des entrées d\'une navigation se lit sur la page rendue (un texte ou un badge posé entre deux liens, un lien sans adresse), '
       + 'jamais sur le fichier ; les entrées de la navigation n\'ont pas été jugées (ajouter --rendu ou --instance <url>, et --fidele-a <maquette> pour les comparer à la maquette)');
+  }
+}
+
+// ── TF-3152 · les en-têtes et barres de navigation, à TOUTES les largeurs de 1024 à 1600 px ──
+// Le 07/12/2026, un en-tête débordait de 1208 à 1320 px sur 9 rôles d'une application, alors que la critique, à sa grille de rendu (3840, 2560, 1920, 1440, 1024,
+// 768, 390), le jugeait PASS : un défaut qui ne vit qu'entre deux largeurs de la grille n'existe pas pour elle ; au-dessus, le même en-tête se comprimait (666 px de
+// haut, logo à 40 px) sans qu'aucun juge le relève. La grille ne bouge pas (une largeur de plus est un PNG de plus à versionner) : ce juge balaie, en plus, les
+// en-têtes et les barres de navigation, de 1024 à 1600 px par pas de 16 px (`--pas-balayage`, de 8 à 16), dans un seul navigateur. Il se joue sur la page rendue par
+// --rendu, sur chaque --instance servie, ou seul (--oracle entete-balayage) ; sinon, ou sans en-tête reconnu, il est dit SANS OBJET à voix haute.
+if (!seul || seul === 'entete-balayage') {
+  const cibleEntete = instances.length ? instances : (rendu || seul ? [fichierJuge] : []);
+  if (cibleEntete.length) {
+    const r = lancer('oracle-entete-balayage.mjs', [...cibleEntete,
+      ...(opt('--pas-balayage') ? ['--pas', opt('--pas-balayage')] : []),
+      ...(etatConnexion && instances.length ? ['--etat-connexion', etatConnexion] : []), ...(certificatLocal ? ['--accepter-certificat-local'] : []),
+      ...(instances.length ? optStatut : [])]);
+    const sansEntete = (r.non_juge || []).find(n => /^aucun en-tête à juger/.test(n));
+    if (r.verdict === 'SKIP' && !r.raison && sansEntete) {
+      if (!seul) sansObjet.push(`oracle-entete-balayage : SANS OBJET — ${sansEntete}`);
+      else resultats.push(citerLaCible({ ...r, raison: sansEntete }));
+    } else {
+      if (r.verdict === 'SKIP' && !r.raison) r.raison = (r.non_juge || []).slice(-1)[0] || 'non jugé';
+      resultats.push(citerLaCible(r));
+    }
+  } else {
+    sansObjet.push('oracle-entete-balayage : SANS OBJET — ni --rendu ni --instance : la tenue d\'un en-tête entre deux largeurs de la grille se mesure sur la page rendue (fenêtre redimensionnée de 1024 à 1600 px), '
+      + 'jamais sur le fichier ; les en-têtes et barres de navigation n\'ont pas été balayés (ajouter --rendu ou --instance <url>)');
   }
 }
 
