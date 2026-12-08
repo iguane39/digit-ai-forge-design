@@ -16,6 +16,7 @@ Chaque paire est la même page avant et après le défaut. Dépendances : python
   programme-lignes-fusionnees-verte.pdf      DP4 (TF-2892, 3e passe) : un tableau sans trait dont les lignes sont fusionnées en blocs
   colonnes-pleine-largeur-verte.pdf / -rouge.pdf  DP4 (TF-3052) : panneau latéral, deux colonnes de cartes et une carte de pleine largeur en bas ;
                                              la verte a des pieds égaux, la rouge une carte de moins à droite (32,5 mm d'écart réel)
+  aplat-alpha-*.pptx (5 fichiers)          DP2 (TF-3166) : bandeau PPTX à aplat translucide ; verte, verte à fond de masque, rouge et sa jumelle composée
   cartes-pointillees-verte.pdf / -rouge.pdf  DP1, DP2 (TF-2978) : cartes à bord en tirets, imprimées par Chromium (Playwright requis)
   deck-colonnes-verte.pdf / -rouge.pdf       DP4 (TF-2979) : diapositive de 3 colonnes d'encadrés de hauteurs différentes ; la verte porte les
                                              métadonnées d'un export PowerPoint (DP4 non jouée), la rouge est la même page sans elles
@@ -74,6 +75,56 @@ def deck(rouge):
     else:
         texte(500, 400, 300, 40, 'Annexe : voir le détail', 18, '#111827')
     prs.save(os.path.join(ICI, 'deck-rouge.pptx' if rouge else 'deck-verte.pptx'))
+
+
+def aplat_alpha(nom, fond_diapositive, fond_masque, bandeau, alpha, couleur_texte):
+    """TF-3166 : un bandeau PPTX à aplat TRANSLUCIDE (`<a:alpha>` dans son `<a:solidFill>`) sous un texte de 14 pt, sur un fond sombre.
+    `alpha` en centièmes de pour cent comme en OOXML (80000 = 80 % d'opacité, soit 20 % de transparence ; None = opaque). Le fond sombre
+    se pose sur la diapositive (`fond_diapositive`) ou sur son masque (`fond_masque`, la diapositive n'en déclare pas)."""
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.oxml.ns import qn
+    from pptx.util import Pt
+    from lxml import etree
+
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Pt(960), Pt(540)
+    s = prs.slides.add_slide(prs.slide_layouts[6])  # vierge
+    cible = s if fond_diapositive else prs.slide_master
+    if fond_diapositive or fond_masque:
+        cible.background.fill.solid()
+        cible.background.fill.fore_color.rgb = RGBColor.from_string('0B1F3A')
+    b = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Pt(48), Pt(200), Pt(420), Pt(80))
+    b.fill.solid()
+    b.fill.fore_color.rgb = RGBColor.from_string(bandeau[1:])
+    b.line.fill.background()
+    if alpha is not None:
+        couleur_xml = b._element.spPr.find(qn('a:solidFill'))[0]
+        etree.SubElement(couleur_xml, qn('a:alpha')).set('val', str(alpha))
+    t = s.shapes.add_textbox(Pt(60), Pt(220), Pt(396), Pt(40))
+    t.text_frame.word_wrap = True
+    run = t.text_frame.paragraphs[0].add_run()
+    run.text = 'Prochaine étape : la recette'
+    run.font.size = Pt(14)
+    run.font.color.rgb = RGBColor.from_string(couleur_texte[1:])
+    prs.save(os.path.join(ICI, nom))
+
+
+def aplats_alpha():
+    """Les cinq PPTX de TF-3166 (RP-248 : 1,00:1 mesuré sur un PPTX quand son PDF montrait 4,24:1). Fond #0B1F3A, bandeau #6B7C93 à 20 %
+    de transparence (alpha 80000), texte de 14 pt ; l'aplat composé sur le fond vaut #586981.
+      aplat-alpha-verte.pptx           texte #FFFFFF : 5,60:1 sur l'aplat composé (4,26:1 sur la couleur nue, que l'ancien lecteur mesurait)
+      aplat-alpha-fond-masque-verte.pptx  la même diapositive, fond posé sur le masque : le fond effectif se cherche diapositive, disposition, masque
+      aplat-alpha-rouge.pptx           texte #9FB0C6 : 2,53:1 sur l'aplat composé (1,93:1 sur la couleur nue), refusé pour sa vraie valeur
+      aplat-alpha-rouge-composee.pptx  la jumelle de la rouge, le bandeau OPAQUE de la couleur composée #586981 : même contraste à 0,1 près
+      aplat-alpha-sans-fond-verte.pptx aucun fond posé (thème par défaut) : bandeau #0B1F3A à 20 % de transparence composé sur le blanc supposé
+                                       (#3C4C61, texte #FFFFFF à 8,76:1), et le non_juge le dit"""
+    aplat_alpha('aplat-alpha-verte.pptx', True, False, '#6B7C93', 80000, '#FFFFFF')
+    aplat_alpha('aplat-alpha-fond-masque-verte.pptx', False, True, '#6B7C93', 80000, '#FFFFFF')
+    aplat_alpha('aplat-alpha-rouge.pptx', True, False, '#6B7C93', 80000, '#9FB0C6')
+    aplat_alpha('aplat-alpha-rouge-composee.pptx', True, False, '#586981', None, '#9FB0C6')
+    aplat_alpha('aplat-alpha-sans-fond-verte.pptx', False, False, '#0B1F3A', 80000, '#FFFFFF')
 
 
 # ── PDF ─────────────────────────────────────────────────────────────────────
@@ -383,6 +434,7 @@ if __name__ == '__main__':
         cartes_pointillees(r)
         deck_colonnes(not r)
         deck_intercalaire(not r)
+    aplats_alpha()
     filet()
     programme()
     colonnes_tableau()
