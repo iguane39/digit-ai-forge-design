@@ -1070,6 +1070,17 @@ const CAS = [
     rouge: [fx('document-imprime/livret-rouge.pdf')],
   },
   {
+    // TF-3166 (retour RP-248 du 08/12/2026) — L'APLAT TRANSLUCIDE D'UN PPTX. DP2 lisait la couleur nue d'un bandeau sans son `<a:alpha>` : 1,00:1
+    // mesuré sur un PPTX quand le PDF du même deck montrait 4,24:1. La verte : bandeau #6B7C93 à 20 % de transparence sur le fond #0B1F3A de la
+    // diapositive, texte blanc de 14 pt (5,60:1 sur l'aplat composé #586981, 4,26:1 sur la couleur nue que l'ancien lecteur mesurait) ; la rouge :
+    // le même bandeau sous un texte #9FB0C6 réellement illisible (2,53:1 composé). Fabrique : fixtures/document-imprime/generer.py.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP2'],
+    verte: [fx('document-imprime/aplat-alpha-verte.pptx')],
+    rouge: [fx('document-imprime/aplat-alpha-rouge.pptx')],
+  },
+  {
     // TF-2803 (23/11/2026) — DES PASTILLES DE LISTE DÉCALÉES SOUS LEUR TEXTE, QU'AUCUN ORACLE NE MESURAIT. Le porteur a relevé 56 puces posées
     // 4 pt sous la première ligne sur 7 diapositives, quatre indices jugés conformes ; le produit a écrit son propre juge. La fixture verte est
     // une liste de 5 items dont chaque pastille est centrée sur la première ligne de son texte ; la rouge est la même diapositive, pastilles
@@ -5752,6 +5763,26 @@ if (!OUTILLAGE_DOCUMENT.ok) {
     ligne(pointilleeR.code === 1 && de(pointilleeR.json, 'DP2').length === 1 && de(pointilleeR.json, 'DP1').length === 0
       && /1\.67:1.*#8FD0C7 sur #EFFDFB/.test(de(pointilleeR.json, 'DP2')[0].msg) && !/sur #0C7369/.test(de(pointilleeR.json, 'DP2')[0].msg),
       `DP2 sens rouge (TF-2978) · le même texte éclairci à #8FD0C7 reste refusé, à 1,67:1 sur l'aplat de la carte et non sur sa bordure : l'écart des tirets ne masque pas un vrai défaut (obtenu ${pointilleeR.json.verdict}, ${de(pointilleeR.json, 'DP2').map(f => f.msg.slice(0, 70)).join(' | ') || 'aucun DP2'})`);
+
+    // TF-3166 (retour RP-248 du 08/12/2026) — un aplat PPTX translucide (`<a:alpha>`) se compose sur le fond effectif de la diapositive avant le
+    // calcul du contraste. Fond #0B1F3A, bandeau #6B7C93 à 20 % de transparence (alpha 80000) : l'aplat composé vaut #586981.
+    const alphaV = jouerDP('document-imprime/aplat-alpha-verte.pptx');
+    ligne(alphaV.code === 0 && alphaV.json.verdict === 'PASS' && de(alphaV.json, 'DP2').length === 0,
+      `DP2 sens vert (TF-3166) · texte #FFFFFF de 14 pt sur un bandeau #6B7C93 à 20 % de transparence, fond de diapositive #0B1F3A : PASS exit 0 à 5,60:1 sur l'aplat composé (le code d'avant le lisait nu : 4,26:1, refusé) (obtenu ${alphaV.json.verdict}, exit ${alphaV.code}, ${de(alphaV.json, 'DP2').map(f => f.msg.slice(0, 60)).join(' | ') || 'aucun DP2'})`);
+    const alphaM = jouerDP('document-imprime/aplat-alpha-fond-masque-verte.pptx');
+    ligne(alphaM.code === 0 && alphaM.json.verdict === 'PASS' && de(alphaM.json, 'DP2').length === 0,
+      `DP2 sens vert (TF-3166) · la même diapositive dont le fond est posé sur le MASQUE (ni la diapositive ni sa disposition n'en déclarent) : le fond effectif est cherché diapositive, disposition, masque, et l'aplat est composé dessus (obtenu ${alphaM.json.verdict}, exit ${alphaM.code})`);
+    const alphaR = jouerDP('document-imprime/aplat-alpha-rouge.pptx');
+    const alphaJ = jouerDP('document-imprime/aplat-alpha-rouge-composee.pptx');
+    const ratioDP2 = r => { const m = /contraste (\d+\.\d+):1/.exec(de(r.json, 'DP2')[0]?.msg || ''); return m ? Number(m[1]) : NaN; };
+    ligne(alphaR.code === 1 && de(alphaR.json, 'DP2').length === 1 && /2\.53:1/.test(de(alphaR.json, 'DP2')[0].msg) && /sur #586981/.test(de(alphaR.json, 'DP2')[0].msg),
+      `DP2 sens rouge (TF-3166) · un texte #9FB0C6 réellement illisible sur le bandeau translucide reste refusé, mesuré sur l'aplat composé #586981 (2,53:1) et non sur la couleur nue #6B7C93 (1,93:1) (obtenu ${alphaR.json.verdict}, ${de(alphaR.json, 'DP2').map(f => f.msg.slice(0, 80)).join(' | ') || 'aucun DP2'})`);
+    ligne(alphaJ.code === 1 && Math.abs(ratioDP2(alphaR) - ratioDP2(alphaJ)) <= 0.1,
+      `DP2 (TF-3166) · le bandeau translucide donne le contraste de sa jumelle OPAQUE de la couleur composée, à 0,1 près (translucide ${ratioDP2(alphaR)}:1, jumelle ${ratioDP2(alphaJ)}:1)`);
+    const alphaSansFond = jouerDP('document-imprime/aplat-alpha-sans-fond-verte.pptx');
+    const diteSupposee = r => r.json.non_juge.filter(n => /à aplat translucide sans fond posé par la diapositive, sa disposition ni son masque.*blanc à défaut/.test(n)).length;
+    ligne(alphaSansFond.code === 0 && alphaSansFond.json.verdict === 'PASS' && diteSupposee(alphaSansFond) === 1 && diteSupposee(alphaV) === 0 && diteSupposee(alphaM) === 0,
+      `DP2 (TF-3166) · un aplat translucide sur une diapositive sans fond posé est composé sur le blanc du thème et le non_juge le DIT une fois ; une diapositive au fond posé (diapositive ou masque) ne le dit pas (obtenu : sans fond ×${diteSupposee(alphaSansFond)}, verte ×${diteSupposee(alphaV)}, masque ×${diteSupposee(alphaM)})`);
 
     // TF-2979 et TF-2982 (décision R-58 du 01/12/2026) — DP4 et DP5 sont des règles de PAGE : un PDF exporté d'une présentation ne les joue pas,
     // et le DIT (non_juge, plage de la ligne de synthèse), jamais un PASS silencieux. Détection : le créateur et le producteur du PDF.

@@ -11,7 +11,7 @@ Sortie (stdout, JSON) :
     "pages": [ { "n": 1, "largeur": pt, "hauteur": pt, "fond": "#RRGGBB"|null,
       "tableaux": [ { "x", "y", "w", "h" } ],     # PDF seulement (TF-2892) : les tableaux lus par leurs traits, 2 lignes et 2 colonnes au moins
       "elements": [ { "type": "forme"|"texte"|"image", "x", "y", "w", "h",   # points, origine en haut à gauche
-          forme : "fond": "#RRGGBB"|null, "opacite": 0..1, "indecidable": "dégradé"|"motif"|null
+          forme : "fond": "#RRGGBB"|null, "opacite": 0..1 (PPTX : <a:alpha> de l'aplat, TF-3166 ; PDF : fill_opacity), "indecidable": "dégradé"|"motif"|null
           texte : "spans": [ { "texte", "taille", "gras", "couleur": "#RRGGBB"|null, "herite": bool, "bbox": [x0,y0,x1,y1] } ]
       } ] } ], "non_juge": [ ... ] }
 Ordre des éléments : PPTX, l'ordre de l'arbre des formes (arrière vers avant). PDF, tous les aplats dans l'ordre de
@@ -195,6 +195,22 @@ def couleur_pptx(cf, palette):
     return None, True
 
 
+def opacite_de_aplat(sh):
+    """TF-3166 — l'opacité (0..1) de l'aplat d'une forme : le `<a:alpha val>` de la couleur de son `<a:solidFill>`, en centièmes de pour
+    cent en OOXML (80000 = 80 % d'opacité, soit 20 % de transparence ; 100000 ou absent = opaque). L'oracle compose l'aplat sur ce qui
+    est dessous (fondDe) : sans cette lecture, un bandeau translucide se mesurait comme s'il était plein (1,00:1 pour 4,24:1 au PDF)."""
+    from pptx.oxml.ns import qn
+    try:
+        plein = sh._element.spPr.find(qn('a:solidFill'))
+        alpha = plein[0].find(qn('a:alpha')) if plein is not None and len(plein) else None
+        if alpha is None:
+            return 1.0
+        val = alpha.get('val').strip()
+        return max(0.0, min(1.0, (float(val[:-1]) * 1000 if val.endswith('%') else float(val)) / 100000.0))
+    except Exception:
+        return 1.0
+
+
 def lire_pptx(chemin):
     from pptx import Presentation
     from pptx.enum.dml import MSO_FILL
@@ -205,19 +221,22 @@ def lire_pptx(chemin):
     largeur, hauteur = prs.slide_width * ECHELLE, prs.slide_height * ECHELLE
     sans_taille = {'n': 0}
     tableaux = {'n': 0}
+    translucides = {'n': 0, 'sur_fond_suppose': 0}
     pages = []
 
     def fond_de_diapositive(slide):
+        """(couleur, declare) : le fond effectif, cherché sur la diapositive, sa disposition puis son masque ; `declare` est faux quand
+        aucun des trois n'en pose un (couleur claire 1 du thème, blanc à défaut)."""
         for source in (slide, slide.slide_layout, slide.slide_layout.slide_master):
             try:
                 f = source.background.fill
                 if f.type == MSO_FILL.SOLID:
                     c, _ = couleur_pptx(f.fore_color, palette)
                     if c:
-                        return c
+                        return c, True
             except Exception:
                 continue
-        return palette.get('lt1', '#FFFFFF')
+        return palette.get('lt1', '#FFFFFF'), False
 
     def parcourir(formes, elements, dx=0.0, dy=0.0, ex=1.0, ey=1.0):
         for sh in formes:
@@ -255,7 +274,10 @@ def lire_pptx(chemin):
                 f, ft = None, None
             if f is not None and ft == MSO_FILL.SOLID:
                 c, _ = couleur_pptx(f.fore_color, palette)
-                elements.append({'type': 'forme', 'x': x, 'y': y, 'w': w, 'h': h, 'fond': c, 'opacite': 1.0,
+                opacite = opacite_de_aplat(sh) if c else 1.0  # TF-3166 : l'aplat translucide est composé par l'oracle sur ce qu'il recouvre
+                if opacite < 1.0:
+                    translucides['n'] += 1
+                elements.append({'type': 'forme', 'x': x, 'y': y, 'w': w, 'h': h, 'fond': c, 'opacite': opacite,
                                  'indecidable': None if c else 'couleur de thème non résolue'})
             elif f is not None and ft in (MSO_FILL.GRADIENT, MSO_FILL.PATTERNED, MSO_FILL.PICTURE):
                 elements.append({'type': 'forme', 'x': x, 'y': y, 'w': w, 'h': h, 'fond': None, 'opacite': 1.0,
@@ -301,12 +323,18 @@ def lire_pptx(chemin):
 
     for i, slide in enumerate(prs.slides, 1):
         elements = []
+        avant = translucides['n']
         parcourir(slide.shapes, elements)
-        pages.append({'n': i, 'largeur': largeur, 'hauteur': hauteur, 'fond': fond_de_diapositive(slide), 'elements': elements})
+        fond, declare = fond_de_diapositive(slide)
+        if translucides['n'] > avant and not declare:
+            translucides['sur_fond_suppose'] += 1
+        pages.append({'n': i, 'largeur': largeur, 'hauteur': hauteur, 'fond': fond, 'elements': elements})
     if sans_taille['n']:
         NON_JUGE.append(f"{sans_taille['n']} texte(s) sans taille de police explicite : 18 pt supposés (la taille héritée du masque n'est pas résolue)")
     if tableaux['n']:
         NON_JUGE.append(f"{tableaux['n']} tableau(x) PPTX : cellules non lues, rendu à mesurer sur l'export PDF")
+    if translucides['sur_fond_suppose']:
+        NON_JUGE.append(f"{translucides['sur_fond_suppose']} diapositive(s) à aplat translucide sans fond posé par la diapositive, sa disposition ni son masque (ou par une référence de style de thème, non lue) : l'aplat est composé sur la couleur claire 1 du thème, blanc à défaut (TF-3166)")
     if APPROX['brightness']:
         NON_JUGE.append(f"{APPROX['brightness']} couleur(s) de thème à luminosité modifiée : teinte/ombre approchée, contraste à confirmer sur l'export PDF")
     NON_JUGE.append("couleur d'un texte non explicite : la couleur de texte 1 du thème est supposée (héritage du masque non résolu)")
