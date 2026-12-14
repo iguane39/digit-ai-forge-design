@@ -10,8 +10,11 @@ Sortie (stdout, JSON) :
   { "format": "pdf"|"pptx", "metadonnees": { "createur", "producteur" },   # PDF seulement (TF-2979) : créateur et producteur déclarés par le fichier
     "pages": [ { "n": 1, "largeur": pt, "hauteur": pt, "fond": "#RRGGBB"|null,
       "tableaux": [ { "x", "y", "w", "h" } ],     # PDF seulement (TF-2892) : les tableaux lus par leurs traits, 2 lignes et 2 colonnes au moins
+      "traits": [ { "x0", "y0", "x1", "y1" } ],   # PDF seulement (TF-3188) : les segments qui relient deux points (6 pt au moins), pour reconnaître un point d'attache de lien
       "elements": [ { "type": "forme"|"texte"|"image", "x", "y", "w", "h",   # points, origine en haut à gauche
-          forme : "fond": "#RRGGBB"|null, "opacite": 0..1 (PPTX : <a:alpha> de l'aplat, TF-3166 ; PDF : fill_opacity), "indecidable": "dégradé"|"motif"|null
+          forme : "fond": "#RRGGBB"|null, "opacite": 0..1 (PPTX : <a:alpha> de l'aplat, TF-3166 ; PDF : fill_opacity), "indecidable": "dégradé"|"motif"|null,
+                  PDF seulement (TF-3188) quand l'aplat peint moins de 95 % de sa boîte (disque, arc, polygone) : "chemin": [ [ [x, y] … ] … ] (sous-tracés,
+                  courbes aplaties), "pair_impair": bool (règle de remplissage) ; sans "chemin", l'aplat est son rectangle
           texte : "spans": [ { "texte", "taille", "gras", "couleur": "#RRGGBB"|null, "herite": bool, "bbox": [x0,y0,x1,y1] } ]
       } ] } ], "non_juge": [ ... ] }
 Ordre des éléments : PPTX, l'ordre de l'arbre des formes (arrière vers avant). PDF, tous les aplats dans l'ordre de
@@ -26,6 +29,10 @@ import sys
 NON_JUGE = []
 MARGE = 400.0  # points ajoutés autour d'une page PDF, en mémoire, pour lire ce qui en sort
 SOUS_TRACES_CONTOUR = 4  # TF-2978 : un tracé rempli fait d'au moins 4 sous-tracés disjoints est un contour (tirets, pointillé), pas un aplat
+COURBE_PAS = 16  # TF-3188 : segments d'une courbe de Bézier aplatie, pour le test d'appartenance au tracé d'un aplat
+RECTANGLE_PLEIN = 0.95  # TF-3188 : part de sa boîte qu'un aplat peint au moins pour être lu comme son rectangle (un rectangle arrondi à 8 px en peint 99,8 %, un disque 78,5 %)
+LONGUEUR_TRAIT_MIN = 6.0  # TF-3188 : un trait relie deux points distants d'au moins 6 pt
+EPAISSEUR_TRAIT_MAX = 2.0  # TF-3188 : un aplat de 2 pt ou moins de large, et long, est un trait (bordure d'un pixel de Chromium)
 
 
 def est_contour_de_segments(dessin):
@@ -47,6 +54,113 @@ def est_contour_de_segments(dessin):
     return sous_traces >= SOUS_TRACES_CONTOUR
 
 
+def sous_traces_aplatis(dessin):
+    """TF-3188 — les sous-tracés d'un tracé PyMuPDF, courbes aplaties en segments : une liste de polygones, chacun une liste de [x, y]
+    arrondis au centième de point. `re` et `qu` sont des sous-tracés fermés ; `l` et `c` se chaînent tant que le début d'un item est la fin
+    du précédent. Une courbe de Bézier se coupe en COURBE_PAS segments : à 120 pt de rayon, l'écart au cercle est inférieur à 0,05 pt."""
+    sous, courant, fin = [], [], None
+
+    def clore():
+        nonlocal courant
+        if len(courant) >= 3:
+            sous.append(courant)
+        courant = []
+
+    for it in dessin.get('items') or []:
+        genre = it[0]
+        if genre == 're':
+            clore(); fin = None
+            r = it[1]
+            sous.append([[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]])
+            continue
+        if genre == 'qu':
+            clore(); fin = None
+            q = it[1]
+            sous.append([[p.x, p.y] for p in (q.ul, q.ur, q.lr, q.ll)])
+            continue
+        debut = it[1]
+        if fin is None or abs(debut.x - fin.x) > 1e-3 or abs(debut.y - fin.y) > 1e-3:
+            clore()
+            courant = [[debut.x, debut.y]]
+        if genre == 'l':
+            courant.append([it[2].x, it[2].y])
+            fin = it[2]
+        elif genre == 'c':
+            p0, p1, p2, p3 = it[1], it[2], it[3], it[4]
+            for k in range(1, COURBE_PAS + 1):
+                t = k / COURBE_PAS
+                u = 1 - t
+                courant.append([u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+                                u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y])
+            fin = p3
+    clore()
+    return [[[round(x, 2), round(y, 2)] for x, y in sp] for sp in sous]
+
+
+def chemin_reel(dessin):
+    """TF-3188 — le tracé réel d'un aplat, quand il n'est PAS son rectangle : {'chemin': sous-tracés, 'pair_impair': bool}, ou None.
+    Un aplat dont l'aire atteint RECTANGLE_PLEIN de sa boîte englobante (rectangle, rectangle à coins arrondis) reste lu par sa boîte, comme
+    avant : le comportement des rectangles pleins ne change pas. Un disque (78,5 % de sa boîte), un arc d'anneau, un polygone n'ont pas cette aire,
+    et leur boîte recouvre ce qu'ils ne peignent pas (le trou d'un anneau, le coin d'un disque) : l'oracle juge alors l'appartenance au tracé.
+    Un tracé de plusieurs sous-tracés (anneau d'un seul tenant, trou) est toujours rendu : son aire ne se lit pas par un seul polygone."""
+    rc = dessin['rect']
+    boite = rc.width * rc.height
+    if boite <= 0:
+        return None
+    sous = sous_traces_aplatis(dessin)
+    if not sous:
+        return None
+    if len(sous) == 1:
+        sp = sous[0]
+        aire = abs(sum(sp[i][0] * sp[(i + 1) % len(sp)][1] - sp[(i + 1) % len(sp)][0] * sp[i][1] for i in range(len(sp)))) / 2.0
+        if aire >= RECTANGLE_PLEIN * boite:
+            return None
+    return {'chemin': sous, 'pair_impair': bool(dessin.get('even_odd'))}
+
+
+def traits_de_dessin(dessin):
+    """TF-3188 — les TRAITS d'un tracé : des segments (ou polylignes ouvertes) qui relient deux points, rendus comme {x0, y0, x1, y1} (les deux
+    bouts), au moins LONGUEUR_TRAIT_MIN de long. Un trait est un tracé sans remplissage dont les sous-tracés sont ouverts (un contour de
+    rectangle est fermé : ce n'en est pas un), ou un aplat très mince (2 pt au plus) et long, comme Chromium dessine une bordure d'un pixel.
+    L'oracle s'en sert pour reconnaître le point d'attache d'un lien : une pastille d'où un trait part n'est pas une puce de liste."""
+    traits = []
+    fill = dessin.get('fill')
+    if fill is None:
+        if dessin.get('color') is None:
+            return traits
+        debut = fin = None
+        bouts = []  # (début, fin) de chaque sous-tracé de segments ou de courbes
+        for it in dessin.get('items') or []:
+            if it[0] not in ('l', 'c'):  # un rectangle tracé n'est pas un trait
+                if debut is not None:
+                    bouts.append((debut, fin))
+                debut = fin = None
+                continue
+            if fin is None or abs(it[1].x - fin.x) > 1e-3 or abs(it[1].y - fin.y) > 1e-3:
+                if debut is not None:
+                    bouts.append((debut, fin))
+                debut = it[1]
+            fin = it[-1]
+        if debut is not None:
+            bouts.append((debut, fin))
+        for a, b in bouts:
+            if abs(a.x - b.x) <= 1e-3 and abs(a.y - b.y) <= 1e-3:
+                continue  # sous-tracé fermé
+            if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2) ** 0.5 >= LONGUEUR_TRAIT_MIN:
+                traits.append({'x0': round(a.x, 2), 'y0': round(a.y, 2), 'x1': round(b.x, 2), 'y1': round(b.y, 2)})
+        return traits
+    rc = dessin['rect']
+    petit, grand = min(rc.width, rc.height), max(rc.width, rc.height)
+    if petit <= EPAISSEUR_TRAIT_MAX and grand >= LONGUEUR_TRAIT_MIN:
+        if rc.width >= rc.height:
+            cy = (rc.y0 + rc.y1) / 2
+            traits.append({'x0': round(rc.x0, 2), 'y0': round(cy, 2), 'x1': round(rc.x1, 2), 'y1': round(cy, 2)})
+        else:
+            cx = (rc.x0 + rc.x1) / 2
+            traits.append({'x0': round(cx, 2), 'y0': round(rc.y0, 2), 'x1': round(cx, 2), 'y1': round(rc.y1, 2)})
+    return traits
+
+
 def hexa(r, g, b):
     return '#%02X%02X%02X' % (int(round(r)), int(round(g)), int(round(b)))
 
@@ -65,11 +179,14 @@ def lire_pdf(chemin):
     pages = []
     ordre_pdf = False
     contours_ecartes = 0
+    formes_au_trace = 0
     tableaux_indisponibles = []
     for n, page in enumerate(doc, 1):
         r = page.rect
         elements = []
+        traits = []
         for d in page.get_drawings():
+            traits.extend(traits_de_dessin(d))  # TF-3188 : les traits de la page (point d'attache d'un lien, filet)
             fill = d.get('fill')
             if fill is None:
                 continue
@@ -78,8 +195,13 @@ def lire_pdf(chemin):
                 continue
             rc = d['rect']
             op = d.get('fill_opacity')
-            elements.append({'type': 'forme', 'x': rc.x0, 'y': rc.y0, 'w': rc.width, 'h': rc.height,
-                             'fond': hexa_flottants(fill), 'opacite': 1.0 if op is None else float(op), 'indecidable': None})
+            forme = {'type': 'forme', 'x': rc.x0, 'y': rc.y0, 'w': rc.width, 'h': rc.height,
+                     'fond': hexa_flottants(fill), 'opacite': 1.0 if op is None else float(op), 'indecidable': None}
+            reel = chemin_reel(d)  # TF-3188 : un aplat qui n'est pas son rectangle (disque, arc, polygone) porte son tracé
+            if reel:
+                forme.update(reel)
+                formes_au_trace += 1
+            elements.append(forme)
         # TF-2892 : les tableaux de la page, par la lecture de leurs traits et de leurs aplats de cellule (PyMuPDF), AVANT l'élargissement
         # de la boîte ci-dessous : leurs coordonnées sont celles de la page. Un tableau est d'au moins 2 lignes et 2 colonnes (une carte
         # seule, ou une carte et son filet, n'en est pas un). L'oracle s'en sert pour ne pas lire les cellules comme des colonnes de page.
@@ -114,9 +236,11 @@ def lire_pdf(chemin):
                                   'bbox': [s['bbox'][0] - MARGE, s['bbox'][1] - MARGE, s['bbox'][2] - MARGE, s['bbox'][3] - MARGE]})
             if spans:
                 elements.append({'type': 'texte', 'x': bx0, 'y': by0, 'w': bx1 - bx0, 'h': by1 - by0, 'spans': spans})
-        pages.append({'n': n, 'largeur': r.width, 'hauteur': r.height, 'fond': '#FFFFFF', 'elements': elements, 'tableaux': tableaux})
+        pages.append({'n': n, 'largeur': r.width, 'hauteur': r.height, 'fond': '#FFFFFF', 'elements': elements, 'tableaux': tableaux, 'traits': traits})
         ordre_pdf = True
     NON_JUGE.extend(tableaux_indisponibles)
+    if formes_au_trace:
+        NON_JUGE.append("%d aplat(s) non rectangulaire(s) (disque, arc, polygone ; moins de %d %% de leur boîte peinte) lu(s) par leur TRACÉ : DP2 et DP3 y testent l'appartenance du centre du texte au tracé réel, pas à la boîte englobante (TF-3188)" % (formes_au_trace, int(RECTANGLE_PLEIN * 100)))
     if contours_ecartes:
         NON_JUGE.append("%d tracé(s) rempli(s) fait(s) d'au moins %d sous-tracés disjoints (bordure en tirets ou en points) écarté(s) de la lecture des aplats : un contour n'est ni le fond d'un texte ni un bandeau (TF-2978)" % (contours_ecartes, SOUS_TRACES_CONTOUR))
     if ordre_pdf:

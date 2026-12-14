@@ -1101,6 +1101,38 @@ const CAS = [
     rouge: [fx('document-imprime/puces-rouge.pdf')],
   },
   {
+    // TF-3188 (décision R-58 du 14/12/2026, classe oracle-faux-positif) — UN APLAT SE JUGE PAR SON TRACÉ, PAS PAR SON RECTANGLE. Sur une diapositive, un
+    // anneau en 3 arcs pleins a fait lire « IA » à 1,00:1 sur l'arc sombre (dont le rectangle couvre le trou) et « 3 à 4 » comme débordant de l'arc.
+    // La verte (fabrique : fixtures/document-imprime/generer-formes.py) pose « 42 % » en #0B1F3A SUR l'arc clair #DCE9FB (le sombre, peint après lui,
+    // le recouvre par sa boîte), « IA » dans le trou et « 3 à 4 » dans le coin vide de la boîte de l'arc sombre : l'ancien code rendait 4 écarts
+    // (3 DP2 à 1,00:1 et 1,07:1, 1 DP3) ; elle PASSE. La rouge éclaircit « 42 % » à #C5D6EF : 1,20:1 réels sur l'arc clair, que l'ancien code
+    // lisait sur l'arc sombre et laissait passer. Les deux constats sont rejoués plus bas, avec la couleur du fond lue.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP2'],
+    verte: [fx('document-imprime/anneau-verte.pdf')],
+    rouge: [fx('document-imprime/anneau-rouge.pdf')],
+  },
+  {
+    // TF-3188 — des étiquettes « Étape n » à cheval sur le bord d'un disque (leur centre est à 48 pt du centre du disque de 34 pt de rayon, la boîte du
+    // disque en recouvre un tiers) étaient dites déborder du bloc qui les porte : 3 DP3 avant. La verte PASSE. La rouge ajoute un disque de 30 pt qui
+    // porte une étiquette de 140 pt, centrée dedans : DP3 reste refusé, pour elle seule.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP3'],
+    verte: [fx('document-imprime/disques-verte.pdf')],
+    rouge: [fx('document-imprime/disques-rouge.pdf')],
+  },
+  {
+    // TF-3188 — un point d'attache de lien (pastille de 8 pt d'où part un trait) à 4,3 pt sous la ligne de son texte était jugé comme une puce décalée :
+    // 3 DP6 avant. La verte (3 points d'attache) PASSE ; la rouge détache la 3e pastille de son trait : une vraie puce décalée de 4,3 pt, DP6 reste refusé.
+    document: true,
+    oracle: 'oracle-document-imprime.mjs',
+    regles: ['DP6'],
+    verte: [fx('document-imprime/lien-pastille-verte.pdf')],
+    rouge: [fx('document-imprime/lien-pastille-rouge.pdf')],
+  },
+  {
     // TF-2385 (retour du 28/09/2026, RV-205) — L'ÉQUILIBRE DES COLONNES SE LIT SUR LE PDF IMPRIMÉ. La page 1 d'un
     // dossier de compétences laissait 19,8 mm de vide sous les cartes (5,3 mm sur la version du 25/09), vu par la seule
     // sonde de la critique d'implémentation ; l'émulation d'impression de Playwright place les cartes 2,2 mm plus haut
@@ -1404,6 +1436,36 @@ for (const cas of CAS) {
   const absents = contrat.filter(k => !(k in (r.json || {})));
   ligne(absents.length === 0, `contrat JSON complet${absents.length ? ' — champs absents : ' + absents.join(', ') : ''}`);
   ligne(Array.isArray(r.json?.non_juge) && r.json.non_juge.length > 0, 'non_juge déclaré et non vide');
+}
+
+// TF-3188 — un aplat se juge par son tracé : les fixtures ci-dessus disent PASS et FAIL, ce bloc dit POURQUOI. Une rouge qui échoue pour une autre
+// raison que la bonne ne prouverait rien (une règle sans fixture rouge n'est pas prouvée) : le constat de l'anneau cite la couleur de l'arc clair,
+// celui des disques le seul texte de 140 pt, celui des pastilles la seule puce détachée. Les fixtures de rectangles pleins gardent leur comportement
+// par les cas des règles DP1 à DP6 ci-dessus (deck, livret, colonnes, puces : aucun n'a de tracé).
+if (OUTILLAGE_DOCUMENT.ok) {
+  console.log(String.fromCharCode(10) + 'oracle-document-imprime.mjs (TF-3188) — le tracé réel d\'un aplat, pas son rectangle englobant');
+  const doc = f => lancer({ oracle: 'oracle-document-imprime.mjs' }, [fx('document-imprime/' + f)]);
+  const dp = (r, regle) => (r.json?.findings || []).filter(f => f.regle === regle);
+  const nj = (r, motif) => (r.json?.non_juge || []).some(m => m.includes(motif));
+
+  const anneauRouge = doc('anneau-rouge.pdf');
+  ligne(dp(anneauRouge, 'DP2').length === 1 && /#C5D6EF sur #DCE9FB/.test(dp(anneauRouge, 'DP2')[0]?.msg || '') && /42 %/.test(dp(anneauRouge, 'DP2')[0]?.msg || ''),
+    `anneau rouge · « 42 % » lu sur l'arc CLAIR #DCE9FB (1,20:1), le seul constat : ni l'arc sombre ni le trou ne sont lus (obtenu ${dp(anneauRouge, 'DP2').map(f => f.msg.slice(0, 70)).join(' | ') || 'aucun'})`);
+  const anneauVerte = doc('anneau-verte.pdf');
+  ligne(dp(anneauVerte, 'DP2').length === 0 && dp(anneauVerte, 'DP3').length === 0,
+    `anneau verte · « 42 % », « IA » et « 3 à 4 » ne rendent ni DP2 ni DP3 (obtenu ${dp(anneauVerte, 'DP2').length} DP2, ${dp(anneauVerte, 'DP3').length} DP3)`);
+  ligne(nj(anneauVerte, 'lu(s) par leur TRACÉ'), 'anneau verte · les 3 arcs lus par leur tracé sont comptés au non_juge, jamais en silence');
+
+  const disquesRouge = doc('disques-rouge.pdf');
+  ligne(dp(disquesRouge, 'DP3').length === 1 && /Validation finale/.test(dp(disquesRouge, 'DP3')[0]?.msg || ''),
+    `disques rouge · seule l'étiquette de 140 pt centrée dans un disque de 60 pt déborde ; les 3 étiquettes à cheval ne sont pas dites déborder (obtenu ${dp(disquesRouge, 'DP3').length} DP3)`);
+
+  const pastillesRouge = doc('lien-pastille-rouge.pdf');
+  ligne(dp(pastillesRouge, 'DP6').length === 1 && /Restitution/.test(dp(pastillesRouge, 'DP6')[0]?.msg || '') && nj(pastillesRouge, '2 pastille(s) reliée(s) à un trait'),
+    `pastilles rouge · seule la pastille détachée de son trait est jugée (puce décalée de 4,3 pt) ; les 2 points d'attache sont comptés au non_juge (obtenu ${dp(pastillesRouge, 'DP6').length} DP6)`);
+  const pastillesVerte = doc('lien-pastille-verte.pdf');
+  ligne(dp(pastillesVerte, 'DP6').length === 0 && nj(pastillesVerte, '3 pastille(s) reliée(s) à un trait'),
+    `pastilles verte · les 3 points d'attache ne rendent aucun DP6 et sont comptés au non_juge (obtenu ${dp(pastillesVerte, 'DP6').length} DP6)`);
 }
 
 // TF-0921 — la bibliothèque de sélecteurs, aux DEUX sens et à l'unité. Elle est partagée par
