@@ -48,7 +48,7 @@ corpus/            matière indexée, recherche BM25 hors ligne ; grille-viewpor
 corpus/composants/ composants de page à poser au socle : saisie-erreurs.js et .css, l'erreur d'une saisie sous son champ (TF-2172)
 oracles/           les juges exécutés + leurs fixtures + le self-test
 baseline/          captures approuvées de régression visuelle, versionnées (TF-0102)
-skills/            les cinq verbes
+skills/            les cinq verbes, et deux skills repris d'ailleurs : impeccable et regarde-une-video (TF-3260)
 dist/              les skills empaquetés, installables
 demo/              run de validation : template, build, maquette, restitution
 .env               clé Gemini pour la génération d'images au build
@@ -525,6 +525,8 @@ oracle.
 | Skill | Rôle | Licence |
 |---|---|---|
 | `digit-ai-page-html` + `render_page.py` | juge de rendu réel V1–V7. **Le script a été installé le 04/08/2026** : le registre le déclarait sans qu'il existe | maison |
+| [`impeccable`](skills/impeccable/) 4.0.4 | direction artistique et vocabulaire de design, cité par `ameliore-le-design`, `critique-le-design`, `studio-de-direction` et `systeme-de-marque`. Repris de `pbakaus/impeccable` (commit amont `637e3ad`, relevé le 16/12/2026) avec `LICENSE`, `NOTICE.md` et `PROVENANCE.md` ; **vit ici depuis le 16/12/2026** (TF-3260, décision « A12 »), il n'est plus rangé chez forge-agents | Apache 2.0 |
+| [`regarde-une-video`](skills/regarde-une-video/) 1.1.2 | transcription et images d'une vidéo, cité par `clip-de-presentation` (lecture d'une vidéo existante) ; **vit ici depuis le 16/12/2026** (TF-3260) | MIT (déclarée au frontmatter, sans fichier `LICENSE` dans le skill) |
 
 `apple-design` et `review-animations` d'Emil Kowalski (MIT) ne sont **pas** installés :
 absents de `~\.claude\skills\` (`~\.claude-b\skills\` en est un lien), et aucun de leurs

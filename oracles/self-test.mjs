@@ -6957,7 +6957,12 @@ if (!OUTILLAGE_DOCUMENT.ok) {
     const racineSkills = path.join(ici, '..', 'skills');
     const marcherMd = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e =>
       e.isDirectory() ? marcherMd(path.join(d, e.name)) : /\.md$/.test(e.name) ? [path.join(d, e.name)] : []);
-    const fichiers = marcherMd(racineSkills).sort();
+    // TF-3260 (17/12/2026) : un skill REPRIS d'un dépôt amont (impeccable, Apache 2.0) déclare sa source dans PROVENANCE.md. Son texte
+    // n'est pas écrit par la forge : le réécrire pour M7 le ferait diverger de l'amont à chaque mise à jour. Il est écarté de ce
+    // contrôle, et la ligne suivante le DIT, jamais en silence.
+    const repris = fs.readdirSync(racineSkills).filter(n => fs.existsSync(path.join(racineSkills, n, 'PROVENANCE.md')));
+    console.log(`  info  skill(s) repris d'un dépôt amont, non jugés par M7 et M18 (PROVENANCE.md) : ${repris.join(', ') || 'aucun'}`);
+    const fichiers = marcherMd(racineSkills).filter(f => !repris.includes(path.relative(racineSkills, f).split(path.sep)[0])).sort();
     ligne(fichiers.length >= 28, `les skills de la forge portent au moins 28 fichiers Markdown à juger (obtenu ${fichiers.length})`);
     ligne(fs.readdirSync(references).filter(f => /\.md$/.test(f)).length >= 3, 'le studio porte toujours au moins 3 références à juger');
     for (const f of fichiers) {
