@@ -6189,6 +6189,11 @@ if (!OUTILLAGE_DOCUMENT.ok) {
         `run-oracles-design · sens rouge : capture de 390 px manquante ⇒ rendu clair ET sombre FAIL, exit 1 — l'ancien code rendait PASS (obtenu ${m.json?.verdict}, exit ${m.code})`);
       ligne(cap.length === 2 && cap.every(f => f.sev === 'bloquant' && /^390px — capture MANQUANTE/.test(f.msg) && /capture impossible a 390 px/.test(f.msg)),
         `run-oracles-design · sens rouge : un constat bloquant CAP-1 par thème qui nomme 390 px et reprend le motif de render_page (obtenu ×${cap.length})`);
+      // TF-3293 (décision R-58 du 18/12/2026) — LE REMÈDE DE CAP-1 NE CONTREDIT PAS LA RÈGLE D11. Le 17/12/2026, une page de 81 425 px à 390 px a été refusée
+      // avec « la découper » : suivi à la lettre, le conseil a donné 4 fichiers HTML reliés, contraires à D11 (un document long se découpe en VUES d'un
+      // fichier unique, pas en fichiers). Le message nomme désormais le composant d'onglets du socle (tabs.js) et la règle (D11), et interdit les fichiers séparés.
+      ligne(cap.length === 2 && cap.every(f => /tabs\.js/.test(f.msg) && /D11/.test(f.msg) && /jamais en fichiers séparés/.test(f.msg) && !/la découper/.test(f.msg)),
+        `run-oracles-design · sens rouge : le remède de CAP-1 renvoie au composant d'onglets (tabs.js, D11) et dit « jamais en fichiers séparés », sans conseil nu de découper (obtenu ×${cap.length} : ${JSON.stringify(cap.map(f => ({ tabs: /tabs\.js/.test(f.msg), d11: /D11/.test(f.msg), sep: /jamais en fichiers séparés/.test(f.msg), nu: /la découper/.test(f.msg) })))})`);
       const autres = (m.json?.oracles || []).filter(o => o.verdict === 'FAIL' && !/^render_page/.test(o.oracle));
       const bloquantsAutres = rendus(m.json).flatMap(o => o.findings.filter(f => f.sev === 'bloquant' && f.regle !== 'CAP-1'));
       ligne(autres.length === 0 && bloquantsAutres.length === 0,

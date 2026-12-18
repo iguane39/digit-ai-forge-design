@@ -514,7 +514,8 @@ function lancerRenderPage(tmpHtml, etiquette, outillage, extra = [], { servie = 
     findings.push({ sev: 'bloquant', regle: 'CAP-1',
       msg: `${m.largeur}px — capture MANQUANTE à une largeur exigée par la grille de rendu : ${m.motif}. `
         + 'Sans capture, ni V5 ni V6 ni la lecture à l\'œil ne peuvent avoir lieu à cette largeur : '
-        + 'un rendu non vu n\'est pas un rendu conforme. Rejouer la capture (page trop haute : la découper ; '
+        + 'un rendu non vu n\'est pas un rendu conforme. Rejouer la capture (page trop haute : la répartir en vues d\'un fichier unique '
+        + 'avec le composant d\'onglets du socle digit-ai-page-html, assets/tabs.js, règle D11 — jamais en fichiers séparés ; '
         + 'navigateur en échec : relancer) — jamais la requalifier en PASS' });
   }
   // Filet de cohérence : un FAIL sans aucun constat dur propagé serait
