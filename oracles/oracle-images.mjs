@@ -31,7 +31,7 @@
 // « genere »: false — TF-0277. Pour une photo réelle reprise sur mandat, prompt et
 // modèle n'ont pas d'objet : les exiger fait remplir le manifeste de « aucun », ce
 // qui détruit l'information au lieu de la tracer (18 déclarations sur le run
-// digit-desk.fr). L'exigence de traçabilité ne disparaît pas, elle CHANGE D'OBJET :
+// Produit-93.fr). L'exigence de traçabilité ne disparaît pas, elle CHANGE D'OBJET :
 // d'où vient l'image (source) et quand elle a été relevée (date). L'absence du champ
 // vaut « générée » : un manifeste antérieur reste jugé exactement comme avant.
 //

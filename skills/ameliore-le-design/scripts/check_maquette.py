@@ -70,7 +70,7 @@ def decaper_hors_dom(html):
     minifiee vendoree contient des sequences comme « e<a||void 0!==l&&e> » : lues
     comme du balisage, elles ouvrent une fausse ancre qui avale le document
     jusqu'a la premiere fermeture reelle - C15 se declenche a tort et C2 voit des
-    routes qui n'en sont pas (TF-0275, coute sur le run digit-desk.fr).
+    routes qui n'en sont pas (TF-0275, coute sur le run Produit-93.fr).
 
     Le contenu d'un script n'est conserve que s'il porte une balise fermante de
     contenu ET n'est pas minifie : un gabarit JS ecrit a la main produit du DOM

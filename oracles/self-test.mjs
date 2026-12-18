@@ -333,7 +333,7 @@ const CAS = [
   {
     // TF-0277 : I5/I6 supposaient toute image générée. Pour des photos réelles
     // reprises sur mandat, prompt et modèle n'ont pas d'objet — le manifeste du
-    // run digit-desk.fr a été rempli de 18 « aucun », ce qui détruit
+    // run Produit-93.fr a été rempli de 18 « aucun », ce qui détruit
     // l'information au lieu de la tracer. « genere »: false dispense de prompt
     // et modèle AU PROFIT de source + date de relevé. La fixture rouge prouve
     // que ce n'est pas une porte de sortie : relevée sans source, relevée sans
